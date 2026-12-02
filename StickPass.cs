@@ -6,6 +6,10 @@ public sealed record StickPass(
     DateTimeOffset WrittenAt, Target Target, UsbPlan Plan, string Sha256,
     string? Provider, bool? PublisherHashVerified, bool Readback, bool? EfiOnStick)
 {
+    public Guid Id { get; init; } = Guid.NewGuid();
+    public StickEvidence Evidence { get; set; } = new();
+    public string? RecheckResult { get; set; }
+    public string HistoryLabel => $"{WrittenAt:dd.MM.yyyy HH:mm} · {Path.GetFileName(Plan.Image.Path)} · {Target.Label}";
     public string? VirtualResult { get; set; }
     public string? SnapshotSha256 { get; set; }
     public string? PhysicalResult { get; set; }
@@ -54,6 +58,7 @@ public sealed record StickPass(
             Virtueller Start  {VirtualResult ?? "Nicht geprüft"}
             SHA-256 der Kopie  {SnapshotSha256 ?? "Keine Kopie geprüft"}
             Start auf einem echten PC  {PhysicalResult ?? "Nicht dokumentiert"}
+            Späterer Vergleich  {RecheckResult ?? "Nicht durchgeführt"}
             """;
     }
 }

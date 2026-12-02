@@ -9,6 +9,18 @@ public partial class MainWindow
 {
     CancellationTokenSource? capacityCancellation;
 
+    void UpdateWriteProgress(CapacityProgress state) => Dispatcher.Invoke(() =>
+    {
+        Progress.IsIndeterminate = false;
+        Progress.Value = state.PhasePercent;
+        string phase = state.Phase == "write" ? "Schreiben" : "Rücklesen";
+        string remaining = state.Remaining is { } duration
+            ? $"ca. {(int)duration.TotalHours:D2}:{duration.Minutes:D2}:{duration.Seconds:D2}"
+            : "wird berechnet …";
+        double speed = state.ElapsedSeconds > 0 ? state.Done / state.ElapsedSeconds / 1048576 : 0;
+        Status.Text = $"{phase} {state.PhasePercent:F0} % · {speed:F1} MiB/s · Restzeit dieser Phase {remaining}";
+    });
+
     void CancelCapacityClick(object sender, RoutedEventArgs e) => RequestCapacityCancellation();
 
     void RequestCapacityCancellation()

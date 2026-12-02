@@ -8,6 +8,7 @@ public partial class MainWindow : Window
 {
     bool busy;
     bool selectingSource;
+    bool choosingPreset;
     UsbImage? selectedImage;
     CompressedImage? preparedImage;
     string SelectedBoot => (BootChoice.SelectedItem as ComboBoxItem)?.Tag as string ?? "UEFI";
@@ -102,7 +103,29 @@ public partial class MainWindow : Window
         CompatibilityOptions.Visibility=win?Visibility.Visible:Visibility.Collapsed;
     }
     void CompatibilityChanged(object sender,RoutedEventArgs e){if(IsLoaded)UpdateBootInfo();}
-    void BootChanged(object sender,SelectionChangedEventArgs e){if(IsLoaded)UpdateBootInfo();}
+    void BootChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if(!IsLoaded)return;
+        if(!choosingPreset&&!selectingSource){PcPreset.SelectedIndex=3;PresetHint.Text="";}
+        UpdateBootInfo();
+    }
+    void PcPresetChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if(!IsLoaded||PcPreset.SelectedIndex==3)return;
+        choosingPreset=true;
+        try
+        {
+            BootChoice.SelectedIndex=PcPreset.SelectedIndex;
+            PresetHint.Text=PcPreset.SelectedIndex switch
+            {
+                0=>"Empfehlung für PCs mit UEFI. Das Abbild muss UEFI-Startdateien enthalten.",
+                1=>"Empfehlung für PCs mit BIOS / Legacy. Fehlende CPU-Funktionen und Treiber werden dadurch nicht ergänzt.",
+                _=>"Für beide Startverfahren muss das Abbild UEFI- und BIOS-Startdateien enthalten."
+            };
+            UpdateBootInfo();
+        }
+        finally{choosingPreset=false;}
+    }
     void UpdateBootInfo()
     {
         Windows11Compatibility.IsEnabled=selectedImage is {Windows:true,Windows11:true,Architecture:"amd64" or "arm64"};
@@ -128,7 +151,7 @@ public partial class MainWindow : Window
             var image=(await UsbImages.Inspect(preparedImage?.Path??path)) with { Path=path };
             if(!image.Windows&&!image.Hybrid)throw new IOException(image.Description);
             selectingSource=true;
-            try{if(image.Windows)WindowsMode.IsChecked=true;else RawMode.IsChecked=true;ConfigureMode();BootChoice.SelectedIndex=image.Efi?0:1;}
+            try{if(image.Windows)WindowsMode.IsChecked=true;else RawMode.IsChecked=true;ConfigureMode();BootChoice.SelectedIndex=PcPreset.SelectedIndex<3?PcPreset.SelectedIndex:image.Efi?0:1;}
             finally{selectingSource=false;}
             selectedImage=image;ImagePath.Text=image.Path;ImageInfo.Text=$"{image.Bytes/1073741824.0:F2} GiB"+(preparedImage is null?"":" entpackt")+$" · {image.Description}"+(image.Windows11?$" · Windows 11 ({image.Architecture})":"");
             selectedDownload=download;
@@ -188,16 +211,21 @@ public partial class MainWindow : Window
             string digest=Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(original));
             InvalidateStickPass(target);
             bool? efi=null;
+            var evidence=new StickEvidence();
             Status.Text="USB-Stick wird geschrieben …";
             AddLog($"Start: {path} → {target.Label}");
             await Backend.WriteUsb(writePath,target,win,verify,line=>
             {
                 const string prefix="STICKPASS_X64_EFI ";
                 if(line.StartsWith(prefix,StringComparison.Ordinal)&&bool.TryParse(line[prefix.Length..],out bool present))efi=present;
+                else if(line.StartsWith("STICKPASS_FILE ",StringComparison.Ordinal)) evidence.Files.Add(System.Text.Json.JsonSerializer.Deserialize<StickFile>(line[15..])!);
+                else if(line.StartsWith("STICKPASS_RAW ",StringComparison.Ordinal)) evidence=System.Text.Json.JsonSerializer.Deserialize<StickEvidence>(line[14..])!;
                 else AddLog(line);
-            },plan.BootMode,plan.Windows11Compatibility,preparedImage is null?null:path);
+            },plan.BootMode,plan.Windows11Compatibility,preparedImage is null?null:path,UpdateWriteProgress);
             lastStickPass=StickPass.Record(target,plan,digest,selectedDownload?.Provider,selectedDownload?.Sha256,selectedDownload?.PublisherHashVerified,verify,efi)
                 with { ManualHashMatched=string.Equals(digest,selectedManualHash,StringComparison.OrdinalIgnoreCase) };
+            lastStickPass.Evidence=evidence;
+            SaveStickPass(lastStickPass);
             StickPassButton.IsEnabled=true;
             Progress.IsIndeterminate=false;Progress.Value=100;Status.Text="Abgeschlossen";
             AddLog(verify?"USB-Stick geschrieben und Datenprüfung erfolgreich.":"USB-Stick geschrieben; Datenprüfung abgewählt.");

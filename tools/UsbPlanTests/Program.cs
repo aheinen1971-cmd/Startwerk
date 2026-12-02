@@ -69,6 +69,50 @@ try
     Check(pass.Report().Contains("Virtueller Start  Testfenster: Setup erreicht")&&pass.Report().Contains("echten PC  Nicht dokumentiert"),"virtual and physical observations are independent");
     pass.CanProbe=false;
     Check(!pass.SupportsSecureBootProbe,"historical stick pass can no longer launch a probe after destructive reuse");
+    pass.CanProbe=true;
+    pass.Evidence.Files.Add(new StickFile("sources/boot.wim",123,new string('C',64)));
+    var history=new StickPassHistory(Path.Combine(root,"history"));
+    history.Save(pass);
+    var reloaded=new StickPassHistory(Path.Combine(root,"history")).Load().Single();
+    Check(reloaded.Id==pass.Id&&reloaded.VirtualResult==pass.VirtualResult&&reloaded.Evidence.Files.Single()==pass.Evidence.Files.Single()
+        &&!reloaded.SupportsSecureBootProbe,"history survives a new instance and requires current content comparison");
+    reloaded.PhysicalResult="Manually confirmed";
+    history.Save(reloaded);
+    Check(history.Load().Count==1&&history.Load()[0].PhysicalResult=="Manually confirmed","history updates the existing report without duplicates");
+    File.WriteAllText(Path.Combine(root,"history",Guid.NewGuid().ToString("N")+".json"),"{");
+    Check(history.Load().Count==1,"one damaged history file does not hide intact reports");
+    byte[] component=System.Text.Encoding.UTF8.GetBytes("verified component fixture");
+    string componentHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(component));
+    string componentPath=Path.Combine(root,"component.bin");
+    using(var setupHttp=new HttpClient(new SetupTransport(_=>new HttpResponseMessage(System.Net.HttpStatusCode.OK){Content=new ByteArrayContent(component)})))
+    {
+        await ProbeSetup.Download(new Uri("https://archive.ubuntu.com/component"),componentPath,component.Length,componentHash,_=>{},default,setupHttp);
+        Check(File.ReadAllBytes(componentPath).SequenceEqual(component),"setup download verifies size and SHA-256");
+        await ProbeSetup.Download(new Uri("https://archive.ubuntu.com/component"),componentPath,component.Length,componentHash,_=>throw new Exception("Cache missed"),default,setupHttp);
+        Check(true,"verified setup cache is reused");
+    }
+    async Task RejectSetup(HttpClient client,string label,Uri? url=null)
+    {
+        string destination=Path.Combine(root,"rejected-component.bin");
+        File.WriteAllText(destination,"previous");
+        bool rejected=false;
+        try { await ProbeSetup.Download(url??new Uri("https://archive.ubuntu.com/component"),destination,component.Length,componentHash,_=>{},default,client); }
+        catch(IOException){rejected=true;}
+        Check(rejected&&File.ReadAllText(destination)=="previous"&&!Directory.GetFiles(root,"*.partial").Any(),label);
+    }
+    using(var badHash=new HttpClient(new SetupTransport(_=>new HttpResponseMessage(System.Net.HttpStatusCode.OK){Content=new ByteArrayContent(new byte[component.Length])})))
+        await RejectSetup(badHash,"wrong component checksum preserves previous file and removes partial download");
+    using(var badRedirect=new HttpClient(new SetupTransport(_=>new HttpResponseMessage(System.Net.HttpStatusCode.Redirect){Headers={Location=new Uri("https://example.com/component")}})))
+        await RejectSetup(badRedirect,"setup redirects to an unrelated host are rejected");
+    if(args.Length==2&&args[0]=="--setup-fixture")
+    {
+        string firmware=Path.Combine(root,"firmware");
+        ProbeSetup.ExtractFirmware(args[1],firmware);
+        BootProbe.ValidateFirmware(firmware);
+        Check(true,"real pinned Debian package extracts only the two verified firmware files");
+        File.WriteAllText(Path.Combine(firmware,BootProbe.KeysFile),"changed");
+        Reject(()=>BootProbe.ValidateFirmware(firmware),"modified cached firmware is rejected");
+    }
     var armPass=StickPass.Record(passTarget,UsbPlan.Create(win11 with{Architecture="arm64"},"UEFI"),digestFixture,null,null,null,true,false);
     Check(!armPass.SupportsSecureBootProbe&&!armPass.Report().Contains("Startdatei fehlt"),"ARM64 media is excluded from the x64 test profile without a false missing-loader finding");
     var probeArgs=BootProbe.BuildStartInfo(Path.Combine(root,"qemu-system-x86_64.exe"),Path.Combine(root,"stick, test.img"),Path.Combine(root,"code.fd"),Path.Combine(root,"keys.fd")).ArgumentList;
@@ -126,3 +170,9 @@ finally
     if(full.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)&&Path.GetFileName(full).StartsWith("Startwerk-usb-plan-",StringComparison.Ordinal))Directory.Delete(full,true);
 }
 Console.WriteLine(checks+" USB planning checks passed. No USB device written.");
+
+sealed class SetupTransport(Func<HttpRequestMessage,HttpResponseMessage> respond) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        => Task.FromResult(respond(request));
+}

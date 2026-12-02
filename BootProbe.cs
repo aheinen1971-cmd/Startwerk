@@ -10,6 +10,20 @@ static class BootProbe
     public const string KeysFile = "OVMF_VARS_4M.ms.fd";
     const string CodeHash = "1286F2A3217D09B374D05951355D7A561C8BACECD74845C8A1FBB71A48C0DE8D";
     const string KeysHash = "A9B2B13ABA3D4629593913471AF7545BD8EEF1D414F33CAB4C86FFF7D5BC09B9";
+    public static void ValidateFirmware(string folder)
+    {
+        ValidateFirmwareFile(Path.Combine(folder, CodeFile), CodeFile);
+        ValidateFirmwareFile(Path.Combine(folder, KeysFile), KeysFile);
+    }
+
+    internal static void ValidateFirmwareFile(string path, string name)
+    {
+        using var input = File.OpenRead(path);
+        long length = name == CodeFile ? 3653632 : 540672;
+        string digest = name == CodeFile ? CodeHash : KeysHash;
+        if (input.Length != length || Convert.ToHexString(SHA256.HashData(input)) != digest)
+            throw new IOException("Die Prüfsumme der Startdatei stimmt nicht mit dem geprüften Bootprofil überein.");
+    }
 
     public static async Task<string> Run(Target target, string qemu, string firmware, Action<string> log, CancellationToken token)
     {

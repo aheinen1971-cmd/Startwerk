@@ -10,7 +10,16 @@ public partial class MainWindow
     IsoDownloadResult? selectedDownload;
     string? selectedManualHash;
     StickPass? lastStickPass;
-    string? probeQemu, probeFirmware;
+    readonly StickPassHistory passHistory=StickPassHistory.Current;
+
+    void SaveStickPass(StickPass pass)
+    {
+        try { passHistory.Save(pass); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AddLog("Stickpass konnte nicht dauerhaft gespeichert werden: "+ex.Message);
+        }
+    }
 
     void InvalidateStickPass(Target target)
     {
@@ -19,13 +28,34 @@ public partial class MainWindow
 
     void OpenStickPass(object sender, RoutedEventArgs e)
     {
-        if (busy || lastStickPass is not { } pass) return;
+        if (busy) return;
+        List<StickPass> history;
+        try { history=passHistory.Load(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this,ex.Message,"Stickpass-Historie");
+            return;
+        }
+        if(lastStickPass is { } current)
+        {
+            history.RemoveAll(item=>item.Id==current.Id);
+            history.Insert(0,current);
+        }
+        if(history.Count==0)
+        {
+            MessageBox.Show(this,"Nach dem erfolgreichen Schreiben eines Sticks erscheint hier automatisch sein Stickpass.","Stickpass-Historie");
+            return;
+        }
+        var pass=history[0];
         var dialog = new Window
         {
             Owner = this, Title = "Startwerk-Stickpass", Width = 820, Height = 600,
             MinWidth = 620, MinHeight = 420, WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var panel = new DockPanel { Margin = new Thickness(18) };
+        var selector=new ComboBox { ItemsSource=history, DisplayMemberPath=nameof(StickPass.HistoryLabel), SelectedIndex=0, Margin=new Thickness(0,0,0,10) };
+        DockPanel.SetDock(selector,Dock.Top);
+        panel.Children.Add(selector);
         var controls = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         DockPanel.SetDock(controls, Dock.Top);
         panel.Children.Add(controls);
@@ -50,12 +80,14 @@ public partial class MainWindow
         var save = AddButton("Stickpass speichern …");
         var probe = AddButton("UEFI-Bootprobe …");
         var physical = AddButton("Ergebnis am echten PC …");
+        var compare = AddButton("Mit Stick vergleichen");
+        var setup = AddButton("Bootprobe einrichten …");
         var cancel = AddButton("Bootprobe abbrechen");
         cancel.Visibility = Visibility.Collapsed;
         probe.IsEnabled = pass.SupportsSecureBootProbe;
         status.Text = pass.SupportsSecureBootProbe
-            ? "Die optionale Bootprobe benötigt QEMU, die geprüfte OVMF-Firmware und Platz für eine Kopie des Sticks."
-            : "Die virtuelle Bootprobe ist für ein unverändertes Windows-x64-Medium mit UEFI-Startdatei verfügbar.";
+            ? "„Bootprobe einrichten“ lädt die geprüften Komponenten. Für den Test wird Platz für eine Kopie des Sticks benötigt."
+            : "Gespeicherten Stick anschließen und vergleichen. Für Windows x64 mit UEFI-Startdatei ist danach die Bootprobe verfügbar.";
 
         CancellationTokenSource? running = null;
         void RequestStop()
@@ -71,6 +103,46 @@ public partial class MainWindow
             RequestStop();
         };
         cancel.Click += (_, _) => RequestStop();
+        setup.Click+=async(_,_) =>
+        {
+            var answer=MessageBox.Show(dialog,"Ist QEMU bereits auf deinem PC vorhanden?\n\nJa: vorhandene Installation auswählen.\nNein: geprüften Download laden und das Installationsfenster öffnen.",
+                "Bootprobe einrichten",MessageBoxButton.YesNoCancel);
+            if(answer==MessageBoxResult.Cancel)return;
+            string? existing=null;
+            if(answer==MessageBoxResult.Yes)
+            {
+                var file=new OpenFileDialog{Title="Vorhandenes QEMU auswählen",Filter="QEMU für x64|qemu-system-x86_64.exe;qemu-system-x86_64w.exe",CheckFileExists=true};
+                if(file.ShowDialog(dialog)!=true)return;
+                existing=file.FileName;
+            }
+            using var cancellation=new CancellationTokenSource();
+            running=cancellation;
+            selector.IsEnabled=save.IsEnabled=probe.IsEnabled=physical.IsEnabled=compare.IsEnabled=setup.IsEnabled=false;
+            cancel.Visibility=Visibility.Visible;cancel.IsEnabled=true;
+            try
+            {
+                await ProbeSetup.Ensure(message=>status.Text=message,cancellation.Token,existing);
+                status.Text="Bootprobe eingerichtet. Startwerk merkt sich die Komponenten für weitere Starts.";
+            }
+            catch(OperationCanceledException){status.Text="Einrichtung abgebrochen.";}
+            catch(Exception ex){status.Text=ex.Message;}
+            finally
+            {
+                running=null;
+                selector.IsEnabled=save.IsEnabled=physical.IsEnabled=compare.IsEnabled=setup.IsEnabled=true;
+                probe.IsEnabled=pass.SupportsSecureBootProbe;
+                cancel.Visibility=Visibility.Collapsed;
+            }
+        };
+        selector.SelectionChanged+=(_,_) =>
+        {
+            pass=(StickPass)selector.SelectedItem;
+            report.Text=pass.Report();
+            probe.IsEnabled=pass.SupportsSecureBootProbe;
+            compare.IsEnabled=pass.Evidence.RawSha256 is not null||pass.Evidence.Files.Count>0;
+            status.Text="Gespeicherte Prüfergebnisse. Vor einer neuen Bootprobe den angeschlossenen Stick vergleichen.";
+        };
+        compare.IsEnabled=pass.Evidence.RawSha256 is not null||pass.Evidence.Files.Count>0;
         save.Click += (_, _) =>
         {
             var file = new SaveFileDialog
@@ -92,23 +164,62 @@ public partial class MainWindow
                 "Praxistest dokumentieren", MessageBoxButton.YesNoCancel);
             if (answer == MessageBoxResult.Cancel) return;
             pass.PhysicalResult = answer == MessageBoxResult.Yes ? "Setup oder Live-System erreicht (manuell bestätigt)" : "Setup oder Live-System nicht erreicht (manuell gemeldet)";
+            SaveStickPass(pass);
             report.Text = pass.Report();
+        };
+        compare.Click+=async(_,_) =>
+        {
+            using var cancellation=new CancellationTokenSource();
+            running=cancellation;
+            selector.IsEnabled=save.IsEnabled=probe.IsEnabled=physical.IsEnabled=compare.IsEnabled=setup.IsEnabled=false;
+            cancel.Visibility=Visibility.Visible; cancel.IsEnabled=true;
+            try
+            {
+                var target=await ResolvePassTarget(pass);
+                status.Text="Gespeicherte Daten werden gelesen und verglichen …";
+                await Backend.RecheckUsb(target,pass.Evidence,state=>
+                {
+                    if(!cancellation.IsCancellationRequested)
+                        status.Text=$"Vergleichen {state.PhasePercent:F0} %";
+                },AddLog,cancellation.Token);
+                pass.RecheckResult=$"{DateTimeOffset.Now:dd.MM.yyyy HH:mm zzz} · Gespeicherte Dateien bzw. Abbilddaten stimmen überein.";
+                pass.CanProbe=true;
+                status.Text="Vergleich bestanden.";
+            }
+            catch(OperationCanceledException){pass.CanProbe=false;status.Text="Vergleich abgebrochen.";}
+            catch(Exception ex)
+            {
+                pass.CanProbe=false;
+                pass.RecheckResult=$"{DateTimeOffset.Now:dd.MM.yyyy HH:mm zzz} · Vergleich fehlgeschlagen: {ex.Message}";
+                status.Text=ex.Message;
+            }
+            finally
+            {
+                SaveStickPass(pass);
+                running=null;
+                selector.IsEnabled=save.IsEnabled=physical.IsEnabled=compare.IsEnabled=setup.IsEnabled=true;
+                probe.IsEnabled=pass.SupportsSecureBootProbe;
+                cancel.Visibility=Visibility.Collapsed;
+                report.Text=pass.Report();
+            }
         };
         probe.Click += async (_, _) =>
         {
             var answer = MessageBox.Show(dialog, "Startwerk erstellt eine temporäre Kopie des Sticks und startet sie mit QEMU ohne Netzwerk. Schließe das Testfenster, sobald du das Windows-Setup gesehen hast. Verwende eine QEMU-Installation, der du vertraust.",
                 "UEFI-Bootprobe", MessageBoxButton.OKCancel);
-            if (answer != MessageBoxResult.OK || !ChooseProbeTools(dialog)) return;
+            if (answer != MessageBoxResult.OK) return;
 
             using var cancellation = new CancellationTokenSource();
             running = cancellation;
-            save.IsEnabled = probe.IsEnabled = physical.IsEnabled = false;
+            selector.IsEnabled=compare.IsEnabled=setup.IsEnabled=save.IsEnabled = probe.IsEnabled = physical.IsEnabled = false;
             cancel.Visibility = Visibility.Visible;
             cancel.IsEnabled = true;
             try
             {
                 status.Text = "Bootprobe wird vorbereitet …";
-                string snapshotHash = await BootProbe.Run(pass.Target, probeQemu!, probeFirmware!, message =>
+                var tools=await ProbeSetup.Ensure(message=>status.Text=message,cancellation.Token);
+                var target=await ResolvePassTarget(pass);
+                string snapshotHash = await BootProbe.Run(target, tools.Qemu, tools.Firmware, message =>
                 {
                     if (!cancellation.IsCancellationRequested) status.Text = message;
                 }, cancellation.Token);
@@ -122,6 +233,7 @@ public partial class MainWindow
                 };
                 pass.VirtualResult = $"{DateTimeOffset.Now:dd.MM.yyyy HH:mm zzz} · UEFI-Secure-Boot-Profil · {observed}";
                 pass.SnapshotSha256 = snapshotHash;
+                SaveStickPass(pass);
                 status.Text = "Virtuelle Bootprobe beendet. Ein echter PC wird separat geprüft.";
             }
             catch (OperationCanceledException) { status.Text = "Bootprobe abgebrochen."; }
@@ -129,7 +241,7 @@ public partial class MainWindow
             finally
             {
                 running = null;
-                save.IsEnabled = physical.IsEnabled = true;
+                selector.IsEnabled=compare.IsEnabled=setup.IsEnabled=save.IsEnabled = physical.IsEnabled = true;
                 probe.IsEnabled = pass.SupportsSecureBootProbe;
                 cancel.Visibility = Visibility.Collapsed;
                 report.Text = pass.Report();
@@ -138,23 +250,10 @@ public partial class MainWindow
         dialog.ShowDialog();
     }
 
-    bool ChooseProbeTools(Window owner)
+    static async Task<Target> ResolvePassTarget(StickPass pass)
     {
-        if (!File.Exists(probeQemu))
-        {
-            var file = new OpenFileDialog
-            {
-                Title = "Installiertes QEMU auswählen", Filter = "QEMU für x64|qemu-system-x86_64.exe;qemu-system-x86_64w.exe",
-                CheckFileExists = true
-            };
-            if (file.ShowDialog(owner) != true) return false;
-            if (Path.GetFileName(file.FileName) is not ("qemu-system-x86_64.exe" or "qemu-system-x86_64w.exe")) return false;
-            probeQemu = file.FileName;
-        }
-        var folder = new OpenFolderDialog { Title = "Ordner mit der geprüften OVMF-Firmware auswählen" };
-        if (Directory.Exists(probeFirmware)) folder.InitialDirectory = probeFirmware;
-        if (folder.ShowDialog(owner) != true) return false;
-        probeFirmware = folder.FolderName;
-        return true;
+        var matches=(await Task.Run(Backend.ListUsb)).Where(item=>item.UniqueId==pass.Target.UniqueId
+            &&item.Size==pass.Target.Size&&item.Serial==pass.Target.Serial).ToArray();
+        return matches.Length==1?matches[0]:throw new IOException("Bitte den zu diesem Stickpass gehörenden USB-Stick anschließen.");
     }
 }

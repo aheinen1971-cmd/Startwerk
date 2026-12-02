@@ -1,4 +1,7 @@
-Startwerk 0.4.0
+Startwerk 0.5.0
 
-- Der Stickpass hält Quelle, SHA-256, Anbieterprüfung und das Ergebnis der Rückleseprüfung nach dem Schreiben fest. Der Bericht kann als Textdatei gespeichert werden.
-- Für Windows-x64-Sticks mit UEFI-Startdatei gibt es eine optionale Bootprobe mit QEMU und geprüfter OVMF-Firmware. Sie verwendet eine temporäre, schreibgeschützte Kopie. Virtueller Start und Beobachtung auf einem echten PC bleiben getrennt.
+- Neue Stickpässe werden automatisch lokal gespeichert und sind nach einem Neustart in der Historie verfügbar.
+- Die Einrichtung der Bootprobe lädt geprüfte Komponenten und merkt sich die ausgewählte QEMU-Anwendung. Eine vorhandene Installation kann weiterverwendet werden.
+- „Mit Stick vergleichen“ prüft gespeicherte Datei- oder Abbildprüfsummen erneut und meldet veränderte Daten.
+- PC-Vorschläge für moderne Rechner, ältere Rechner und beide Startverfahren erklären die passende Windows-USB-Einstellung.
+- Schreiben und Rücklesen zeigen Geschwindigkeit und eine geschätzte Restzeit je Phase.

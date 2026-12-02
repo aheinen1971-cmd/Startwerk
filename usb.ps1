@@ -1,5 +1,6 @@
 param([switch]$SelfTest, [string]$ApplicationPath, [string]$RequestJson)
 $ErrorActionPreference = 'Stop'
+$global:ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 if (!$PSBoundParameters.ContainsKey('RequestJson')) { [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false) }
 
@@ -185,6 +186,58 @@ public static class StartwerkNative {
   } catch { foreach(var h in handles) h.Dispose(); throw; }
  }
  public static void CheckAvailable(string[] volumes) { var handles=Lock(volumes); foreach(var h in handles) h.Dispose(); }
+ public static string TransferFile(string source, string destination, long done, long total, Stopwatch clock, string cancelEvent=null) {
+  using(var signal=string.IsNullOrEmpty(cancelEvent)?null:EventWaitHandle.OpenExisting(cancelEvent))
+  using(var input=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read))
+  using(var output=string.IsNullOrEmpty(destination)?null:new FileStream(destination,FileMode.Create,FileAccess.Write,FileShare.None))
+  using(var hash=SHA256.Create()) {
+   var buffer=new byte[1024*1024];
+   long last=clock.ElapsedMilliseconds;
+   int count;
+   string phase=output==null?"read":"write";
+   while((count=input.Read(buffer,0,buffer.Length))!=0) {
+    if(signal!=null && signal.WaitOne(0)) return null;
+    if(output!=null) output.Write(buffer,0,count);
+    hash.TransformBlock(buffer,0,count,null,0);
+    done+=count;
+    if(clock.ElapsedMilliseconds-last>=1000) {
+     ReportCapacity(Console.WriteLine,phase,done,total,clock); last=clock.ElapsedMilliseconds;
+    }
+   }
+   if(output!=null) output.Flush(true);
+   hash.TransformFinalBlock(new byte[0],0,0);
+   ReportCapacity(Console.WriteLine,phase,done,total,clock);
+   return BitConverter.ToString(hash.Hash).Replace("-","");
+  }
+ }
+ public static string HashRaw(int number, long length, int sector, string[] volumes, string cancelEvent) {
+  if((sector!=512 && sector!=4096) || length<=0) throw new IOException("Ungueltige Vergleichsgroesse.");
+  using(var signal=EventWaitHandle.OpenExisting(cancelEvent)) {
+   var handles=Lock(volumes,false);
+   try {
+    using(var disk=new FileStream(@"\\.\PhysicalDrive"+number,FileMode.Open,FileAccess.Read,FileShare.ReadWrite,1,FileOptions.None))
+    using(var hash=SHA256.Create()) {
+     var buffer=new byte[4*1024*1024];
+     var clock=Stopwatch.StartNew();
+     long done=0,last=0;
+     while(done<length) {
+      if(signal.WaitOne(0)) return null;
+      int count=(int)Math.Min(buffer.Length,length-done);
+      int aligned=((count+sector-1)/sector)*sector;
+      int read=disk.Read(buffer,0,aligned);
+      if(read!=aligned) throw new IOException("Unvollstaendige USB-Daten.");
+      hash.TransformBlock(buffer,0,count,null,0);
+      done+=count;
+      if(clock.ElapsedMilliseconds-last>=1000 || done==length) {
+       ReportCapacity(Console.WriteLine,"read",done,length,clock);last=clock.ElapsedMilliseconds;
+      }
+     }
+     hash.TransformFinalBlock(new byte[0],0,0);
+     return BitConverter.ToString(hash.Hash).Replace("-","");
+    }
+   } finally {foreach(var h in handles) h.Dispose();}
+  }
+ }
  public static bool CopyForProbe(int number, long capacity, int sector, string[] volumes, string destination, string cancelEvent) {
   if(sector!=512 || capacity<=0 || capacity%sector!=0) throw new IOException("Die Bootprobe erfordert einen USB-Datentraeger mit logischen 512-Byte-Sektoren.");
   using(var signal=EventWaitHandle.OpenExisting(cancelEvent)) {
@@ -307,22 +360,27 @@ public static class StartwerkNative {
    try {
     using(var disk=new FileStream(@"\\.\PhysicalDrive"+number,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite,1,FileOptions.WriteThrough)) {
      var b=new byte[4*1024*1024]; long remaining=src.Length; long done=0; int last=-1;
+     var clock=Stopwatch.StartNew(); long reported=0;
      while(remaining>0) {
       int n=(int)Math.Min(b.Length,remaining); int got=0;
       while(got<n) {int r=src.Read(b,got,n-got); if(r==0) throw new EndOfStreamException(); got+=r;}
       int padded=((n+sector-1)/sector)*sector; Array.Clear(b,n,padded-n); disk.Write(b,0,padded); remaining-=n; done+=n;
       int percent=(int)(done*100/src.Length); if(percent/5!=last) { Console.WriteLine("Schreiben: "+percent+" %"); last=percent/5; }
+      if(clock.ElapsedMilliseconds-reported>=1000 && remaining>0) { ReportCapacity(Console.WriteLine,"write",done,src.Length,clock);reported=clock.ElapsedMilliseconds; }
      }
      disk.Flush(true);
+     ReportCapacity(Console.WriteLine,"write",done,src.Length,clock);
      if(verify) {
       Console.WriteLine("USB-Abbild wird zurueckgelesen und verglichen ...");
       disk.Position=0; src.Position=0; remaining=src.Length; var check=new byte[b.Length];
+      clock.Restart(); reported=0;
       while(remaining>0) {
        int n=(int)Math.Min(b.Length,remaining); int aligned=((n+sector-1)/sector)*sector;
        int got=0; while(got<aligned) {int r=disk.Read(check,got,aligned-got); if(r==0) throw new EndOfStreamException(); got+=r;}
        got=0; while(got<n) {int r=src.Read(b,got,n-got); if(r==0) throw new EndOfStreamException(); got+=r;}
        for(int i=0;i<n;i++) if(b[i]!=check[i]) throw new IOException("Datenpruefung fehlgeschlagen: Abbild und USB unterscheiden sich.");
        remaining-=n;
+       if(clock.ElapsedMilliseconds-reported>=1000 || remaining==0) { ReportCapacity(Console.WriteLine,"read",src.Length-remaining,src.Length,clock);reported=clock.ElapsedMilliseconds; }
       }
      }
     }
@@ -402,6 +460,15 @@ if ($SelfTest) {
         if (-not $rejected) { throw 'Sektorgroesse nicht validiert' }
         $final=[StartwerkNative]::FinalPath($testFile)
         if ($final -notmatch '^\\\\\?\\[A-Za-z]:\\') { throw "Ungueltige Pfadaufloesung: $final" }
+        $copy=$testFile+'.copy'
+        try {
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            $expected=(Get-FileHash -LiteralPath $testFile).Hash
+            $digest=[StartwerkNative]::TransferFile($testFile,$copy,0,$data.Length,$clock)
+            if ($digest -cne $expected -or (Get-FileHash -LiteralPath $copy).Hash -cne $expected) { throw 'Dateitransfer oder Pruefsumme falsch.' }
+            $read=[StartwerkNative]::TransferFile($copy,'',0,$data.Length,$clock)
+            if ($read -cne $expected) { throw 'Ruecklese-Pruefsumme falsch.' }
+        } finally { Remove-Item -LiteralPath $copy -ErrorAction SilentlyContinue }
     } finally { Remove-Item -LiteralPath $testFile -ErrorAction SilentlyContinue }
     Write-Output 'PASS: USB guard (9 rejection cases), image validation (4 cases), final source path. No device writes.'
     $layout=[pscustomobject]@{PartitionStyle='MBR';Size=16MB}
@@ -480,6 +547,43 @@ try {
     $applicationSource = if ($ApplicationPath) { $ApplicationPath } else { $PSCommandPath }
     if ([string]::IsNullOrWhiteSpace($applicationSource)) { throw 'Anwendungspfad fehlt.' }
     Assert-LocalSource $applicationSource $disk.Number
+    if ($request.Recheck) {
+        $evidence=$request.Recheck
+        $volumes=[string[]]@(Get-Volumes $disk.Number)
+        if ($evidence.RawSha256) {
+            $length=[long]$evidence.RawBytes
+            if ($length -le 0 -or $length -gt $disk.Size -or [string]$evidence.RawSha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Ungueltige Vergleichsdaten.' }
+            $actual=[StartwerkNative]::HashRaw($disk.Number,$length,[int]$disk.LogicalSectorSize,$volumes,[string]$request.CancelEvent)
+            if (!$actual) { exit 2 }
+            if ($actual -ine $evidence.RawSha256) { throw 'Das geschriebene Abbild hat sich seit der Erstellung veraendert.' }
+        } else {
+            $entries=@($evidence.Files)
+            if (!$entries.Count -or $entries.Count -gt 20000) { throw 'Im Stickpass fehlen Dateipruefsummen.' }
+            $dataVolumes=@(Get-Partition -DiskNumber $disk.Number | Where-Object DriveLetter | Get-Volume)
+            if ($dataVolumes.Count -ne 1) { throw 'Der Stick muss genau ein lesbares Datenvolume haben.' }
+            $root="$($dataVolumes[0].DriveLetter):\"
+            $total=[long](($entries | Measure-Object Bytes -Sum).Sum)
+            if ($total -le 0) { throw 'Ungueltige Vergleichsgroesse.' }
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            $done=0L
+            foreach ($entry in $entries) {
+                if ([string]$entry.Path -match '(^[\\/]|:|(^|[\\/])\.\.([\\/]|$))' -or
+                    [string]::IsNullOrWhiteSpace($entry.Path) -or [string]$entry.Sha256 -notmatch '^[a-fA-F0-9]{64}$' -or [long]$entry.Bytes -lt 0) { throw 'Ungueltiger Dateieintrag im Stickpass.' }
+                $file=[IO.Path]::GetFullPath((Join-Path $root $entry.Path))
+                if (!$file.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)) { throw 'Dateieintrag liegt ausserhalb des Sticks.' }
+                $final=[StartwerkNative]::FinalPath($file)
+                if (!$final.StartsWith('\\?\'+$root,[StringComparison]::OrdinalIgnoreCase)) { throw 'Umgeleitete Dateien werden nicht verglichen.' }
+                if ((Get-Item -LiteralPath $file).Length -ne [long]$entry.Bytes) { throw "Dateigroesse geaendert: $($entry.Path)" }
+                $actual=[StartwerkNative]::TransferFile($file,'',$done,$total,$clock,[string]$request.CancelEvent)
+                if (!$actual) { exit 2 }
+                if ($actual -ine $entry.Sha256) { throw "Datei geaendert: $($entry.Path)" }
+                $done+=[long]$entry.Bytes
+            }
+        }
+        $null=Get-CheckedDisk $request
+        Write-Output 'Gespeicherte Daten stimmen mit dem Stickpass ueberein.'
+        exit 0
+    }
     if ($request.SnapshotPath) {
         $destination=[IO.Path]::GetFullPath([string]$request.SnapshotPath)
         Assert-LocalSource $destination $disk.Number
@@ -527,6 +631,8 @@ try {
     $volumes = [string[]]@(Get-Volumes $disk.Number)
     if (-not $request.Windows) {
         [StartwerkNative]::ValidateImage($imagePath,[long]$disk.Size,[int]$disk.LogicalSectorSize)
+        $rawDigest=(Get-FileHash -LiteralPath $imagePath -Algorithm SHA256).Hash
+        Write-Output ('STICKPASS_RAW '+(@{RawBytes=$sourceLock.Length;RawSha256=$rawDigest;Files=@()} | ConvertTo-Json -Compress))
         $disk = Get-CheckedDisk $request
         Write-Output 'USB-Ziel geprueft. Volumes werden gesperrt.'
         [StartwerkNative]::WriteRaw($imagePath,$disk.Number,[long]$disk.Size,[int]$disk.LogicalSectorSize,$volumes,[bool]$request.Verify)
@@ -560,7 +666,7 @@ try {
         if ($large.Count -gt 0 -and @($files | Where-Object { $_.DirectoryName -ieq (Join-Path $source 'sources') -and $_.Name -match '^install(?:\.wim|\.esd|\d*\.swm)$' }).Count -ne 1) {
             throw 'Mehrere Windows-Installationsabbilder gefunden. Eine ISO mit genau einer install.wim oder install.esd verwenden.'
         }
-        $partitionSize = [long]([Math]::Min(31GB, [long]$disk.Size - 16MB))
+        $partitionSize = [long]([Math]::Min(31GB, [long]$disk.Size - 32MB))
         $total = [long](($files | Measure-Object Length -Sum).Sum)
         $unchangedSize = $total - [long](($large | Measure-Object Length -Sum).Sum)
         if ($partitionSize -lt 1GB -or $unchangedSize + 512MB -gt $partitionSize) { throw 'Zu wenig Platz. Die FAT32-Partition ist maximal 31 GiB gross; 512 MiB Reserve sind erforderlich.' }
@@ -602,38 +708,48 @@ try {
         }
         Write-Output 'Windows-Dateien werden kopiert ...'
         $copied = 0
+        $evidence=New-Object 'Collections.Generic.List[object]'
+        $transferTotal=$unchangedSize
+        if ($large.Count -gt 0) { $transferTotal+=$splitSize }
+        $transferDone=0L
+        $transferClock=[Diagnostics.Stopwatch]::StartNew()
         foreach ($file in $files) {
             if ($file.Length -gt 4294967295) { continue }
             $relative = $file.FullName.Substring($source.Length)
             $target = Join-Path $destination $relative
             [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
-            [IO.File]::Copy($file.FullName,$target,$true)
+            $digest=[StartwerkNative]::TransferFile($file.FullName,$target,$transferDone,$transferTotal,$transferClock)
+            $evidence.Add([pscustomobject]@{Path=$relative;Bytes=$file.Length;Sha256=$digest})
+            $transferDone+=$file.Length
             $copied++
             if ($copied % 100 -eq 0) { Write-Output "$copied / $($files.Count) Dateien kopiert" }
         }
         if ($large.Count -gt 0) {
-            foreach ($file in $splitFiles) { [IO.File]::Copy($file.FullName,(Join-Path $destination ('sources\' + $file.Name)),$true) }
+            foreach ($file in $splitFiles) {
+                $relative='sources\'+$file.Name
+                $digest=[StartwerkNative]::TransferFile($file.FullName,(Join-Path $destination $relative),$transferDone,$transferTotal,$transferClock)
+                $evidence.Add([pscustomobject]@{Path=$relative;Bytes=$file.Length;Sha256=$digest})
+                $transferDone+=$file.Length
+            }
         }
         if ($compatibilityXml) {
             Write-CompatibilityAnswer $destination $compatibilityXml
+            $answerPath=Join-Path $destination 'autounattend.xml'
+            $evidence.Add([pscustomobject]@{Path='autounattend.xml';Bytes=(Get-Item -LiteralPath $answerPath).Length;Sha256=(Get-FileHash -LiteralPath $answerPath).Hash})
             Write-Output 'Windows-11-Kompatibilitaet vorbereitet: TPM/Secure Boot/RAM beim USB-Start; keine CPU-Emulation, keine Update-Garantie.'
         }
         if ($request.Verify) {
             Write-Output 'Dateien werden mit SHA-256 verglichen ...'
-            $checked=0
-            foreach ($file in $files) {
-                if ($file.Length -gt 4294967295) { continue }
-                $target = Join-Path $destination $file.FullName.Substring($source.Length)
-                if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash) { throw "Datenpruefung fehlgeschlagen: $($file.Name)" }
-                $checked++; if ($checked % 100 -eq 0) { Write-Output "$checked Dateien geprueft" }
-            }
-            if ($large.Count -gt 0) {
-                foreach ($file in $splitFiles) {
-                    $target = Join-Path $destination ('sources\' + $file.Name)
-                    if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash) { throw "Datenpruefung fehlgeschlagen: $($file.Name)" }
-                }
+            $transferDone=0L
+            $transferTotal=[long](($evidence | Measure-Object Bytes -Sum).Sum)
+            $transferClock.Restart()
+            foreach ($entry in $evidence) {
+                $actual=[StartwerkNative]::TransferFile((Join-Path $destination $entry.Path),'',$transferDone,$transferTotal,$transferClock)
+                if ($actual -cne $entry.Sha256) { throw "Datenpruefung fehlgeschlagen: $($entry.Path)" }
+                $transferDone+=$entry.Bytes
             }
         }
+        foreach ($entry in $evidence) { Write-Output ('STICKPASS_FILE '+($entry | ConvertTo-Json -Compress)) }
         if ($bootMode -in @('UEFI','Both')) {
             $hasX64Efi=Test-Path -LiteralPath (Join-Path $destination 'efi\boot\bootx64.efi') -PathType Leaf
             Write-Output "STICKPASS_X64_EFI $hasX64Efi"

@@ -24,11 +24,15 @@ Die automatischen Tests schreiben keine echten USB-Sticks. Mit Version 0.3.0 wur
 
 ## Stickpass und optionale UEFI-Bootprobe
 
-Der Stickpass hält Abbild, SHA-256, Anbieterprüfung und Rückleseprüfung fest. Er ist nach erfolgreichem Schreiben in der Seitenleiste verfügbar und lässt sich als Textdatei speichern. Beobachtungen von virtuellen und echten Starts werden separat ausgewiesen.
+Der Stickpass hält Abbild, SHA-256, Anbieterprüfung und Rückleseprüfung fest. Neue Berichte werden unter `%LOCALAPPDATA%\Startwerk\Stickpaesse` automatisch gespeichert und sind in der Seitenleiste als Historie verfügbar. Sie lassen sich zusätzlich als Textdatei exportieren. Beobachtungen von virtuellen und echten Starts werden separat ausgewiesen.
+
+Mit „Mit Stick vergleichen“ prüft Startwerk die gespeicherten Prüfsummen erneut. Bei Windows werden die ursprünglich geschriebenen Dateien verglichen. Bei rohen Abbildern wird die ursprünglich beschriebene Datenmenge geprüft. Alte Berichte aus Version 0.4.0 besitzen diese Vergleichsdaten noch nicht. Nach einem Neustart muss ein gespeicherter Stick zunächst verglichen werden, bevor eine weitere Bootprobe möglich ist. Änderungen außerhalb der erfassten Dateien oder Abbilddaten sind kein Teil dieses Vergleichs.
 
 Für Windows-x64-Medien mit UEFI-Startdatei kann Startwerk eine lokale, schreibgeschützte Kopie in QEMU als USB-Gerät starten. Die VM erhält keine Hostlaufwerke und kein Netzwerk. Nach dem Schließen des Fensters kannst du eintragen, ob das Windows-Setup sichtbar war. Die Bootprobe benötigt 512-Byte-Sektoren und freien Platz für die volle Stickkapazität plus 512 MiB auf dem temporären PC-Laufwerk.
 
-Wähle dazu eine vertrauenswürdige [QEMU-Installation für Windows](https://www.qemu.org/download/#windows) und den entpackten Ordner `usr/share/OVMF` aus dem geprüften [Ubuntu-OVMF-Paket 2024.02-2ubuntu0.10](https://archive.ubuntu.com/ubuntu/pool/main/e/edk2/ovmf_2024.02-2ubuntu0.10_all.deb). Startwerk gleicht die SHA-256-Werte von `OVMF_CODE_4M.secboot.fd` und `OVMF_VARS_4M.ms.fd` vor dem Start ab. Der Stickpass und die USB-Funktionen sind in der einzelnen Startwerk.exe enthalten.
+„Bootprobe einrichten“ lädt den geprüften [QEMU-Installer vom 11. August 2026](https://qemu.weilnetz.de/w64/2026/) und die Firmware aus dem [Ubuntu-OVMF-Paket 2024.02-2ubuntu0.10](https://archive.ubuntu.com/ubuntu/pool/main/e/edk2/ovmf_2024.02-2ubuntu0.10_all.deb). Beide Downloads werden gegen fest hinterlegte SHA-256-Werte geprüft. Die QEMU-Installation wird im normalen Installationsfenster bestätigt. Alternativ lässt sich eine vorhandene QEMU-Anwendung auswählen. Startwerk merkt sich ihren Pfad und ihre Prüfsumme. Die Firmware wird automatisch entpackt und vor jeder Bootprobe geprüft.
+
+Im Windows-Bereich schlagen „Moderner PC“, „Älterer PC“ und „Beide PC-Typen“ ein Startverfahren vor. Die ausgewählte ISO muss es unterstützen. Beim Schreiben und Rücklesen werden Geschwindigkeit und Restzeit für die jeweilige Phase angezeigt.
 
 ## Bauen
 
