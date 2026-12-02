@@ -34,13 +34,17 @@ Für Windows-x64-Medien mit UEFI-Startdatei kann Startwerk eine lokale, schreibg
 
 Im Windows-Bereich schlagen „Moderner PC“, „Älterer PC“ und „Beide PC-Typen“ ein Startverfahren vor. Die ausgewählte ISO muss es unterstützen. Beim Schreiben und Rücklesen werden Geschwindigkeit und Restzeit für die jeweilige Phase angezeigt.
 
-## Lokaler KI-Assistent
+## ChatGPT-Assistent
 
-Der Assistent verwendet Ollama mit dem lokalen Modell `qwen3:4b`. Die Verbindung ist auf `127.0.0.1:11434` festgelegt. Diagnosedaten werden dem lokalen Modell übergeben. Erklärungen erscheinen im Assistentenfenster als Text.
+Der Assistent verwendet die offizielle Anmeldung mit ChatGPT für lokal betriebene Programme. „Mit ChatGPT anmelden“ öffnet die Anmeldung und Abo-Freigabe im normalen Browser. Ein eigener API-Schlüssel ist nicht nötig. Die verfügbaren Modelle werden für das ausgewählte Konto geladen. Die Verfügbarkeit hängt vom Konto und der Freigabe dieser OpenAI-Vorschaufunktion ab.
 
-Über „Lokaler KI-Assistent“ lassen sich Ollama einrichten, der lokale Dienst starten und das Modell einmalig laden. Das Modell benötigt ungefähr 2,5 GB Download. Die Laufzeit benötigt zusätzlichen Platz. Für die lokale Diagnose fallen keine API-Gebühren an.
+Anfragen verwenden das freigegebene ChatGPT-Kontingent und gegebenenfalls vom Nutzer freigegebenes Guthaben. „Nutzung verwalten“ öffnet die ChatGPT-Nutzungseinstellungen. Startwerk aktiviert keinen gesonderten API-Bezahlzugang.
 
-Neue Webseitenprobleme werden bei bereitem Modell automatisch erklärt. Ein unveränderter Fehlerzustand löst keine weitere Diagnose aus. Die Option kann im Assistenten deaktiviert werden. Auf Knopfdruck kann die KI auch den letzten Stickpass und die letzten Programmhinweise zur Diagnose verwenden. Die Webseiten- und USB-Prüfungen laufen weiterhin über die geprüften Programmfunktionen.
+Der Bericht kann vor dem Senden angesehen werden. Erst „Bericht mit ChatGPT auswerten“ sendet ihn online an OpenAI. Er enthält den Webseitenbericht, den letzten Stickpass dieser Sitzung und die letzten Programmhinweise. Die Webseitenprüfung sendet keine automatischen KI-Anfragen. Die KI zeigt Einschätzungen als Text und führt keine Reparaturen oder USB-Aktionen aus.
+
+Anmeldedaten werden mit dem Windows-Benutzerkonto verschlüsselt gespeichert. Mehrere Kontoregistrierungen bleiben getrennt. Abmelden versucht die erneuerbare Sitzung bei OpenAI zu beenden und entfernt die lokalen Tokens. Die Kontozuordnung bleibt für eine spätere Anmeldung erhalten. Ollama und lokale Sprachmodelle werden nicht mehr verwendet.
+
+Grundlage: [OpenAI-Anmeldung für lokal betriebene Programme](https://developers.openai.com/siwc/token-sharing-open-source), [aktuelle Vorschaugrenzen](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
 
 ## Bauen
 

@@ -4,119 +4,102 @@ using System.Windows.Controls;
 using System.Windows.Media;
 
 namespace Startwerk;
-
 public partial class MainWindow
 {
     readonly CancellationTokenSource assistantStop=new();
     readonly Queue<string> recentDiagnostics=new();
-    string? lastAiFingerprint,lastAiAnswer;
-    bool aiRunning;
-
-    string AssistantContext()=>LocalAssistant.WebsiteContext(WebsiteSafety.Load(WebsiteMonitor.ReportPath))
+    string AssistantContext()=>ChatGptAssistant.WebsiteContext(WebsiteSafety.Load(WebsiteMonitor.ReportPath))
         +"\n\nLetzter Stickpass:\n"+(lastStickPass?.Report()??"Kein Stickpass in dieser Sitzung.")
         +"\n\nLetzte Programmhinweise:\n"+string.Join("\n",recentDiagnostics);
-
-    async Task DiagnoseWebsites(WebsiteReport report)
-    {
-        if(busy||aiRunning||!LocalAssistantSettings.Load().AutoDiagnose||report.Results.All(row=>row.State=="Verified"))return;
-        string fingerprint=LocalAssistant.Fingerprint(report);
-        if(fingerprint==lastAiFingerprint)return;
-        aiRunning=true;
-        try
-        {
-            if(!await LocalAssistant.IsReady(assistantStop.Token))return;
-            lastAiAnswer=await LocalAssistant.Diagnose(LocalAssistant.WebsiteContext(report),
-                "Erkläre die Webseitenprobleme und die verfügbaren Alternativen. Welche nächsten Schritte sind sinnvoll?",assistantStop.Token);
-            lastAiFingerprint=fingerprint;
-            AiButton.Content="KI-Diagnose ansehen";
-            AddLog("Die lokale KI hat eine neue Einschätzung erstellt. Über „KI-Diagnose ansehen“ öffnen.");
-        }
-        catch(OperationCanceledException){}
-        catch(Exception ex){AddLog("Lokale KI: "+ex.Message);}
-        finally{aiRunning=false;}
-    }
-
     void OpenAssistant(object sender,RoutedEventArgs e)
     {
         if(busy)return;
-        var dialog=new Window
+        var service=new ChatGptAssistant();
+        var dialog=new Window{Owner=this,Title="Startwerk · ChatGPT-Assistent",Width=900,Height=760,MinWidth=680,MinHeight=560,
+            WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=new SolidColorBrush(Color.FromRgb(16,21,31)),Foreground=Brushes.White};
+        var panel=new DockPanel{Margin=new Thickness(20)};var top=new StackPanel();DockPanel.SetDock(top,Dock.Top);panel.Children.Add(top);
+        top.Children.Add(new TextBlock{Text="ChatGPT-Assistent",FontSize=24,Margin=new Thickness(0,0,0,8)});
+        top.Children.Add(new TextBlock{Text="Nutzt dein ChatGPT-Abo und gegebenenfalls von dir freigegebenes Guthaben. Die Diagnose wird online an OpenAI gesendet, wenn du „Bericht auswerten“ startest.",TextWrapping=TextWrapping.Wrap});
+        var controls=new WrapPanel{Margin=new Thickness(0,12,0,8)};top.Children.Add(controls);
+        Button Button(string name){var b=new Button{Content=name,Padding=new Thickness(10),Margin=new Thickness(0,0,8,6)};controls.Children.Add(b);return b;}
+        var connect=Button("Mit ChatGPT anmelden");var again=Button("Erneut anmelden");var signout=Button("Abmelden");var usage=Button("Nutzung verwalten");var cancel=Button("Abbrechen");cancel.IsEnabled=false;
+        top.Children.Add(new TextBlock{Text="ChatGPT-Konto"});
+        var accounts=new ComboBox{Margin=new Thickness(0,0,0,8),MinHeight=30};top.Children.Add(accounts);
+        top.Children.Add(new TextBlock{Text="Modell aus deinem Abo"});
+        var models=new ComboBox{Margin=new Thickness(0,0,0,8),MinHeight=30};top.Children.Add(models);
+        var plan=new TextBlock{Text="Noch nicht angemeldet.",Margin=new Thickness(0,0,0,8),TextWrapping=TextWrapping.Wrap};top.Children.Add(plan);
+        var question=new TextBox{Text="Erkläre den aktuellen Zustand und passende nächste Schritte.",MaxLength=1500,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)};top.Children.Add(question);
+        var analyse=new Button{Content="Bericht mit ChatGPT auswerten",Padding=new Thickness(10),HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,8)};top.Children.Add(analyse);
+        var status=new TextBlock{Text="Melde dich an und erlaube die Nutzung deines ChatGPT-Abos.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,10)};top.Children.Add(status);
+        string context=AssistantContext();
+        var tabs=new TabControl();var answer=new TextBox{IsReadOnly=true,Text="Hier erscheint die ChatGPT-Einschätzung.",TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(12)};
+        tabs.Items.Add(new TabItem{Header="Antwort",Content=answer});
+        tabs.Items.Add(new TabItem{Header="Bericht vor dem Senden ansehen",Content=new TextBox{IsReadOnly=true,Text=context,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(12)}});
+        panel.Children.Add(tabs);dialog.Content=panel;
+        CancellationTokenSource? active=null;bool changing=false;
+        ChatGptAccount? Selected()=>accounts.SelectedItem as ChatGptAccount;
+        void Enabled()
         {
-            Owner=this,Title="Startwerk · Lokaler KI-Assistent",Width=850,Height=680,
-            MinWidth=640,MinHeight=480,WindowStartupLocation=WindowStartupLocation.CenterOwner,
-            Background=new SolidColorBrush(Color.FromRgb(16,21,31)),Foreground=Brushes.White
-        };
-        var panel=new DockPanel{Margin=new Thickness(20)};
-        var top=new StackPanel();
-        DockPanel.SetDock(top,Dock.Top);panel.Children.Add(top);
-        top.Children.Add(new TextBlock{Text="Lokaler KI-Assistent",FontSize=24,Margin=new Thickness(0,0,0,8)});
-        var status=new TextBlock{Text="Ollama und qwen3:4b auf deinem PC. Das Modell wird einmalig heruntergeladen.",TextWrapping=TextWrapping.Wrap};
-        top.Children.Add(status);
-        var controls=new WrapPanel{Margin=new Thickness(0,12,0,12)};
-        top.Children.Add(controls);
-        Button Button(string name)
-        {
-            var button=new Button{Content=name,Padding=new Thickness(10),Margin=new Thickness(0,0,8,6)};
-            controls.Children.Add(button);return button;
+            bool idle=active is null;connect.IsEnabled=accounts.IsEnabled=models.IsEnabled=question.IsEnabled=idle;
+            again.IsEnabled=idle&&Selected() is not null;signout.IsEnabled=idle&&Selected()?.Connected==true;
+            analyse.IsEnabled=idle&&Selected()?.Connected==true&&models.SelectedItem is ChatGptModel;cancel.IsEnabled=!idle;
         }
-        var install=Button("Ollama einrichten …");
-        var start=Button("Lokalen Dienst starten");
-        var pull=Button("Modell laden · ca. 2,5 GB");
-        var analyse=Button("Diagnose erstellen");
-        var cancel=Button("Abbrechen");cancel.IsEnabled=false;
-        var settings=LocalAssistantSettings.Load();
-        var automatic=new CheckBox{Content="Neue Webseitenprobleme automatisch erklären",IsChecked=settings.AutoDiagnose,Foreground=Brushes.White,Margin=new Thickness(0,0,0,12)};
-        top.Children.Add(automatic);
-        automatic.Checked+=(_,_)=>SaveAutomatic(true);
-        automatic.Unchecked+=(_,_)=>SaveAutomatic(false);
-        void SaveAutomatic(bool enabled)
+        void Accounts()
         {
-            try{settings.AutoDiagnose=enabled;settings.Save();}
-            catch(Exception ex){status.Text=ex.Message;}
+            changing=true;
+            try{var saved=service.State();accounts.ItemsSource=saved.Accounts;accounts.SelectedItem=saved.Accounts.FirstOrDefault(a=>a.Key==saved.Active);}
+            finally{changing=false;}
         }
-        var question=new TextBox{Text="Erkläre den aktuellen Zustand und passende nächste Schritte.",MaxLength=1500,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)};
-        top.Children.Add(question);
-        var answer=new TextBox{Text=lastAiAnswer??"Hier erscheint die Einschätzung der lokalen KI.",IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(12)};
-        panel.Children.Add(answer);dialog.Content=panel;
-        CancellationTokenSource? active=null;
-        async Task Run(Func<CancellationToken,Task> action)
+        async Task Catalog(CancellationToken token)
         {
-            if(active is not null)return;
-            using var stop=CancellationTokenSource.CreateLinkedTokenSource(assistantStop.Token);
-            active=stop;
-            install.IsEnabled=start.IsEnabled=pull.IsEnabled=analyse.IsEnabled=automatic.IsEnabled=false;
-            cancel.IsEnabled=true;
-            try{await action(stop.Token);}
-            catch(OperationCanceledException){status.Text="KI-Vorgang abgebrochen.";}
-            catch(Exception ex){status.Text=ex.Message;}
-            finally
+            models.ItemsSource=null;var account=Selected();
+            plan.Text=account?.Connected==true?"Verwendet dein ChatGPT-Abo · "+account.Label:"Noch nicht angemeldet oder Abo-Nutzung nicht freigegeben.";
+            if(account?.Connected==true)
             {
-                active=null;
-                install.IsEnabled=start.IsEnabled=pull.IsEnabled=analyse.IsEnabled=automatic.IsEnabled=true;
-                cancel.IsEnabled=false;
+                models.ItemsSource=await service.Models(account.Key,token);models.SelectedIndex=models.Items.Count>0?0:-1;
+                status.Text=models.Items.Count>0?"Bereit. Unter „Bericht vor dem Senden ansehen“ kannst du die übermittelten Daten prüfen.":"Für dieses Konto wurde kein verfügbares Modell gemeldet.";
             }
         }
+        async Task Run(Func<CancellationToken,Task> action,int minutes=3)
+        {
+            if(active is not null)return;
+            using var stop=CancellationTokenSource.CreateLinkedTokenSource(assistantStop.Token);stop.CancelAfter(TimeSpan.FromMinutes(minutes));active=stop;Enabled();
+            try{await action(stop.Token);}
+            catch(OperationCanceledException){status.Text="Vorgang abgebrochen oder Zeitlimit erreicht.";}
+            catch(Exception ex){status.Text=ex is System.Net.Http.HttpRequestException?"Die Verbindung zu ChatGPT ist unterbrochen. Bitte später erneut versuchen.":ex.Message;}
+            finally{active=null;Enabled();}
+        }
+        async Task Login(string? key,CancellationToken token)
+        {
+            status.Text="Bitte die Anmeldung und Abo-Freigabe im Browser abschließen …";
+            ChatGptAccount account;
+            try{account=await service.SignIn(key,token);}finally{Accounts();}
+            dialog.Activate();
+            if(!account.WelcomeShown)
+            {
+                MessageBox.Show(dialog,"Du verwendest dein ChatGPT-Abo. Unterstützte Anfragen zählen gegen dessen Nutzungsgrenzen und gegebenenfalls gegen von dir freigegebenes Guthaben. Unter „Nutzung verwalten“ kannst du die Nutzung und Freigabe prüfen.","Du verwendest dein ChatGPT-Abo",MessageBoxButton.OK,MessageBoxImage.Information);
+                await service.Welcome(account.Key,token);
+            }
+            await Catalog(token);
+        }
+        connect.Click+=async(_,_)=>await Run(token=>Login(null,token),10);
+        again.Click+=async(_,_)=>{string? key=Selected()?.Key;if(key is not null)await Run(token=>Login(key,token),10);};
+        signout.Click+=async(_,_)=>{string? key=Selected()?.Key;if(key is not null)await Run(async token=>
+        {
+            bool revoked=await service.SignOut(key,token);Accounts();models.ItemsSource=null;plan.Text="Abgemeldet.";
+            status.Text=revoked?"Von ChatGPT abgemeldet.":"Lokal abgemeldet. Die Bestätigung von OpenAI fehlt. Bitte die Verbindung zusätzlich in den ChatGPT-Einstellungen trennen.";
+        });};
+        usage.Click+=(_,_)=>Process.Start(new ProcessStartInfo("https://chatgpt.com/settings/usage"){UseShellExecute=true});
         cancel.Click+=(_,_)=>active?.Cancel();
+        accounts.SelectionChanged+=async(_,_)=>{if(!changing&&active is null&&Selected() is ChatGptAccount account)await Run(async token=>{await service.Select(account.Key,token);await Catalog(token);});};
+        models.SelectionChanged+=(_,_)=>Enabled();
+        analyse.Click+=async(_,_)=>
+        {
+            if(Selected() is not ChatGptAccount account||models.SelectedItem is not ChatGptModel model)return;
+            await Run(async token=>{status.Text="ChatGPT wertet den angezeigten Bericht online aus …";answer.Text=await service.Diagnose(account.Key,model,context,question.Text,token);tabs.SelectedIndex=0;status.Text="ChatGPT-Einschätzung erstellt.";});
+        };
         dialog.Closing+=(_,args)=>{if(active is not null){args.Cancel=true;active.Cancel();}};
-        install.Click+=(_,_)=>Process.Start(new ProcessStartInfo("https://ollama.com/download/windows"){UseShellExecute=true});
-        start.Click+=async(_,_)=>await Run(async token=>
-        {
-            LocalAssistant.StartService();
-            await Task.Delay(1500,token);
-            status.Text=await LocalAssistant.IsReady(token)?"Lokales Modell bereit.":"Dienst gestartet. Das Modell kann jetzt geladen werden.";
-        });
-        pull.Click+=async(_,_)=>await Run(async token=>
-        {
-            if(MessageBox.Show(dialog,"Das Modell benötigt einmalig etwa 2,5 GB Download. Jetzt laden?","Lokales Modell",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
-            await LocalAssistant.PullModel(message=>status.Text=message,token);
-            status.Text="Lokales Modell bereit.";
-        });
-        analyse.Click+=async(_,_)=>await Run(async token=>
-        {
-            status.Text="Die lokale KI wertet die Beobachtungen aus …";
-            answer.Text=await LocalAssistant.Diagnose(AssistantContext(),question.Text,token);
-            lastAiAnswer=answer.Text;
-            status.Text="Lokale KI-Einschätzung erstellt.";
-        });
-        dialog.ShowDialog();
+        dialog.Loaded+=async(_,_)=>await Run(async token=>{Accounts();await Catalog(token);});
+        Enabled();dialog.ShowDialog();
     }
 }

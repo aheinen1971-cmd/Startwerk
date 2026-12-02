@@ -1,5 +1,5 @@
-Startwerk 0.6.0
+Startwerk 0.7.0
 
-Der lokale KI-Assistent erklärt Webseitenprobleme, verfügbare Alternativen sowie Hinweise zu USB-Vorgängen. Er verwendet Ollama und das lokale Modell qwen3:4b auf dem eigenen PC.
+Der ChatGPT-Assistent ersetzt die lokale KI. Die offizielle Anmeldung mit ChatGPT kann das freigegebene Abo-Kontingent verwenden; ein eigener API-Schlüssel wird nicht benötigt. Die verfügbaren Modelle werden für das angemeldete Konto geladen. Die Verfügbarkeit hängt von der Freigabe durch OpenAI ab.
 
-Bei neuen Webseitenproblemen kann automatisch eine Einschätzung erstellt werden. Unveränderte Befunde werden zusammengefasst. Für die Diagnose fallen keine API-Gebühren an. Laufzeit und Modell werden einmalig eingerichtet.
+Ein Bericht lässt sich vor dem Senden ansehen und anschließend bewusst online auswerten. Die regelmäßige Webseitenprüfung erzeugt keine automatischen KI-Anfragen. Anmeldedaten werden mit dem Windows-Konto verschlüsselt gespeichert. Ollama und lokale Modell-Downloads entfallen.

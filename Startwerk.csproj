@@ -5,13 +5,13 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.6.0</Version>
+    <Version>0.7.0</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
   </PropertyGroup>
 
   <ItemGroup><EmbeddedResource Include="usb.ps1" LogicalName="Startwerk.UsbScript" /><EmbeddedResource Include="update-public.pem" LogicalName="Startwerk.UpdatePublicKey" /><Compile Remove="tools/**/*.cs" /></ItemGroup>
-  <ItemGroup><PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" /></ItemGroup>
+  <ItemGroup><PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" /><PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.25.0" /><PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" /></ItemGroup>
   <ItemGroup><PackageReference Include="SharpCompress" Version="1.0.0" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="ThirdPartyNotices.txt" /></ItemGroup>
 </Project>
