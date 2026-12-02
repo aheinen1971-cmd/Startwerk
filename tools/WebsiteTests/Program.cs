@@ -2,6 +2,15 @@ using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using Startwerk;
+if(args.Length==2&&args[0]=="--live")
+{
+    var live=await WebsiteSafety.CheckAll();
+    WebsiteSafety.Save(args[1],live);
+    Console.WriteLine(live.Summary);
+    foreach(var item in live.Results.Where(item=>item.State!="Verified"))
+        Console.WriteLine(item.Name+" · "+item.State+" · "+item.Message);
+    return;
+}
 int checks=0;void Check(bool ok,string text){if(!ok)throw new Exception(text);Console.WriteLine("PASS: "+text);checks++;}
 string official=WebsiteSafety.Start("Arch");
 Check(WebsiteSafety.Page("Arch",new Uri(official)),"pinned Arch page accepted");
@@ -55,6 +64,40 @@ try
 {
     var rows=new[]{new WebsiteResult("Windows","Microsoft",WebsiteSafety.Start("Windows"),null,now,"Verified","fixture")}.Concat(LinuxCatalog.Items.Select(x=>new WebsiteResult(x.Id,x.Name,x.Page,null,now,"Verified","fixture"))).Concat(LinuxCatalog.Alternatives.Select(x=>new WebsiteResult(x.Id,x.Name,x.Page,null,now,"Verified","fixture"))).ToArray();
     report=new(now,rows);WebsiteSafety.Save(path,report);Check(WebsiteSafety.Load(path)?.Results.Length==WebsiteSafety.SourceCount,"complete known-source report saved and loaded including alternatives");
+    var restricted=rows.Select(row=>row.Provider is "MX" or "Lubuntu" or "Raspberry"?row with{State="Restricted"}:row).ToArray();
+    var browserReport=new WebsiteReport(now,restricted);
+    Check(browserReport.Failures==0&&browserReport.BrowserChecks==3&&browserReport.ButtonText=="3 Browserprüfungen","automated-request refusals do not count as unavailable addresses");
+    Check(new[]{"MX","Lubuntu","Raspberry"}.All(provider=>WebsiteSafety.AvailableAlternative(browserReport,provider) is not null),"all three restricted providers have a verified catalog alternative");
+    var noMirrors=new WebsiteReport(now,restricted.Select(row=>row.Provider.StartsWith("MX:",StringComparison.Ordinal)?row with{State="Unavailable"}:row).ToArray());
+    Check(WebsiteSafety.AvailableAlternative(noMirrors,"MX") is null&&noMirrors.Failures==2,"failed alternatives are excluded and actual failures remain visible");
+    var pending=new WebsiteReport(now,restricted.Select(row=>row.State=="Restricted"?row with{CheckedUtc=now.AddMinutes(-5)}:row).ToArray());
+    Check(WebsiteSafety.Due(pending,now)&&!WebsiteSafety.Due(new WebsiteReport(now,restricted),now.AddMinutes(5).AddTicks(-1))
+        &&WebsiteSafety.Due(new WebsiteReport(now,restricted),now.AddMinutes(5)),"problem pages retry exactly at five minutes");
+    var normalOld=rows.Select(row=>row.Provider=="Arch"?row with{CheckedUtc=now.AddHours(-6)}:row).ToArray();
+    Check(WebsiteSafety.Due(new WebsiteReport(now,normalOld),now),"partial checks cannot postpone six-hour checks of older healthy pages");
+    requests=0;
+    using(var fake=new HttpClient(new Fixture(message=>
+    {
+        requests++;
+        return new(message.RequestUri!.Host is "mxlinux.org" or "lubuntu.me" or "www.raspberrypi.com"?HttpStatusCode.Forbidden:HttpStatusCode.OK);
+    })))
+    {
+        var updated=await WebsiteSafety.CheckAll(previous:pending,transport:fake);
+        Check(requests==8&&updated.Alternatives==3&&updated.Failures==0&&updated.BrowserChecks==0,"retry checks only three problem pages and five fallback pages and records reachable alternatives");
+        Check(updated.Results.Single(row=>row.Provider=="Ubuntu").CheckedUtc==pending.Results.Single(row=>row.Provider=="Ubuntu").CheckedUtc,
+            "retry preserves healthy page timestamps for their six-hour schedule");
+        WebsiteSafety.Save(path,updated);
+        Check(WebsiteSafety.Load(path)?.Alternatives==3,"verified fallback routes survive validated cache loading");
+        var tampered=updated.Results.Select(row=>row.Provider=="MX"?row with{AlternativeAddress="https://evil.invalid/"}:row).ToArray();
+        WebsiteSafety.Save(path,updated with{Results=tampered});
+        Check(WebsiteSafety.Load(path) is null,"a substituted fallback address invalidates cached trust");
+    }
+    using(var fake=new HttpClient(new Fixture(message=>new(message.RequestUri!.Host=="mxlinux.org"?HttpStatusCode.ServiceUnavailable:HttpStatusCode.OK))))
+    {
+        var restored=await WebsiteSafety.CheckWithAlternative("MX","MX",WebsiteSafety.Start("MX"),transport:fake);
+        Check(restored.CanOpen&&restored.AlternativeProvider=="MX:mirror"&&restored.OpenAddress==LinuxCatalog.Alternatives.First().Page,
+            "opening an unavailable primary automatically selects its freshly verified fallback");
+    }
     File.WriteAllText(path,"broken json");Check(WebsiteSafety.Load(path)==null,"damaged report discarded for automatic rebuild");
     var changed=rows.ToArray();changed[1]=changed[1] with{FinalAddress="https://evil.invalid/"};WebsiteSafety.Save(path,report with{Results=changed});Check(WebsiteSafety.Load(path)==null,"cached malicious redirect cannot inherit verified state");
     changed=rows.ToArray();changed[1]=changed[1] with{Address="https://ubuntu.com/other-path"};WebsiteSafety.Save(path,report with{Results=changed});Check(WebsiteSafety.Load(path)==null,"modified saved start address rejected even on legitimate host");

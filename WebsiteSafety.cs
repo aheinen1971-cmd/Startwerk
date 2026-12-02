@@ -6,12 +6,23 @@ using System.Text.Json;
 namespace Startwerk;
 public sealed record WebsiteResult(string Provider,string Name,string Address,string? FinalAddress,DateTime CheckedUtc,string State,string Message,bool Repaired=false)
 {
-    public bool CanOpen => State is "Verified" or "Restricted";
+    public string? AlternativeProvider { get; init; }
+    public string? AlternativeAddress { get; init; }
+    public string OpenAddress => AlternativeAddress??FinalAddress??Address;
+    public bool CanOpen => AlternativeAddress is not null||State is "Verified" or "Restricted";
 }
-public sealed record WebsiteReport(DateTime CompletedUtc,WebsiteResult[] Results);
+public sealed record WebsiteReport(DateTime CompletedUtc,WebsiteResult[] Results)
+{
+    public int Failures => Results.Count(result=>(result.State is "Blocked" or "Unavailable")&&result.AlternativeAddress is null);
+    public int BrowserChecks => Results.Count(result=>result.State=="Restricted"&&result.AlternativeAddress is null);
+    public int Alternatives => Results.Count(result=>result.AlternativeAddress is not null);
+    public string ButtonText => Failures>0?$"{Failures} Adressprobleme":BrowserChecks>0?$"{BrowserChecks} Browserprüfungen":"Webseiten erreichbar";
+    public string Summary => $"{Results.Count(result=>result.State=="Verified")} automatisch geprüft · {Alternatives} über Alternativen erreichbar · {BrowserChecks} im Browser prüfen · {Failures} Adressprobleme";
+}
 public static class WebsiteSafety
 {
     public static readonly TimeSpan Interval=TimeSpan.FromHours(6);
+    public static readonly TimeSpan RetryInterval=TimeSpan.FromMinutes(5);
     public static bool Https(Uri uri)=>uri.IsAbsoluteUri&&uri.Scheme=="https"&&uri.IsDefaultPort&&string.IsNullOrEmpty(uri.UserInfo)&&uri.HostNameType==UriHostNameType.Dns&&!uri.OriginalString.Any(char.IsControl);
     public static bool MicrosoftPage(Uri uri)=>Https(uri)&&(uri.IdnHost is "www.microsoft.com" or "microsoft.com")&&
         (uri.AbsolutePath.TrimEnd('/') is "/de-de/software-download/windows11" or "/de-de/software-download/windows11arm64")&&string.IsNullOrEmpty(uri.Query);
@@ -28,7 +39,13 @@ public static class WebsiteSafety
     }
     public static string Start(string provider)=>provider=="Windows"?IsoDownloads.MicrosoftPage:LinuxCatalog.Alternatives.SingleOrDefault(x=>x.Id==provider)?.Page??LinuxCatalog.Items.Single(x=>x.Id==provider).Page;
     public static int SourceCount=>LinuxCatalog.Items.Count+LinuxCatalog.Alternatives.Count+1;
-    public static bool Due(WebsiteReport? report,DateTime utc)=>report==null||report.CompletedUtc>utc||utc-report.CompletedUtc>=Interval;
+    public static LinuxAlternative? AvailableAlternative(WebsiteReport? report,string provider) =>
+        LinuxCatalog.Alternatives.FirstOrDefault(alternative=>alternative.Provider==provider
+            &&report?.Results.Any(result=>result.Provider==alternative.Id&&result.State=="Verified")==true);
+    public static DateTime NextCheck(WebsiteReport report)=>report.Results.Length==0?report.CompletedUtc+Interval
+        :report.Results.Min(result=>result.CheckedUtc+(result.State=="Verified"?Interval:RetryInterval));
+    public static bool Due(WebsiteReport? report,DateTime utc)=>report==null||report.CompletedUtc>utc
+        ||report.Results.Any(result=>result.CheckedUtc>utc)||utc>=NextCheck(report);
     public static async Task<WebsiteResult> Check(string provider,string name,string address,CancellationToken token=default,HttpClient? transport=null)
     {
         if(!Uri.TryCreate(address,UriKind.Absolute,out var start)||!Page(provider,start))return new(provider,name,address,null,DateTime.UtcNow,"Blocked","Adresse gehört nicht zur freigegebenen Anbieter-Liste.");
@@ -51,7 +68,7 @@ public static class WebsiteSafety
                     }
                     if(response.IsSuccessStatusCode)return new(provider,name,address,uri.AbsoluteUri,DateTime.UtcNow,"Verified","HTTPS und Anbieteradresse geprüft.",attempt>0);
                     if(response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
-                        return new(provider,name,address,uri.AbsoluteUri,DateTime.UtcNow,"Restricted","Anbieteradresse und HTTPS bestätigt; automatische Abfrage wird vom Anbieter abgelehnt.");
+                        return new(provider,name,address,uri.AbsoluteUri,DateTime.UtcNow,"Restricted","Der Anbieter antwortet, lehnt aber die automatische Abfrage ab. Bitte die Seite im Browser prüfen oder eine geprüfte Alternative verwenden.");
                     last=new(provider,name,address,uri.AbsoluteUri,DateTime.UtcNow,"Unavailable","Anbieter meldet HTTP "+(int)response.StatusCode+". Kein geprüfter Seitenaufruf möglich.");break;
                 }
                 last??=new(provider,name,address,null,DateTime.UtcNow,"Blocked","Zu viele Weiterleitungen.");
@@ -63,15 +80,40 @@ public static class WebsiteSafety
         }
         return last! with{Message=last.Message+" Automatische Wiederholungsprüfung ebenfalls ohne Erfolg."};
     }
-    public static async Task<WebsiteReport> CheckAll(CancellationToken token=default)
+    public static async Task<WebsiteResult> CheckWithAlternative(string provider,string name,string address,CancellationToken token=default,HttpClient? transport=null)
     {
-        var targets=new[]{("Windows","Microsoft",IsoDownloads.MicrosoftPage)}.Concat(LinuxCatalog.Items.Select(x=>(x.Id,x.Name,x.Page))).Concat(LinuxCatalog.Alternatives.Select(x=>(x.Id,x.Name,x.Page)));
+        var primary=await Check(provider,name,address,token,transport);
+        if(primary.State=="Verified")return primary;
+        foreach(var alternative in LinuxCatalog.Alternatives.Where(item=>item.Provider==provider))
+        {
+            var result=await Check(alternative.Id,alternative.Name,alternative.Page,token,transport);
+            if(result.State=="Verified")return primary with{AlternativeProvider=alternative.Id,AlternativeAddress=result.OpenAddress};
+        }
+        return primary;
+    }
+
+    public static async Task<WebsiteReport> CheckAll(CancellationToken token=default,WebsiteReport? previous=null,HttpClient? transport=null)
+    {
+        var targets=new[]{("Windows","Microsoft",IsoDownloads.MicrosoftPage)}.Concat(LinuxCatalog.Items.Select(x=>(x.Id,x.Name,x.Page))).Concat(LinuxCatalog.Alternatives.Select(x=>(x.Id,x.Name,x.Page))).ToArray();
+        var now=DateTime.UtcNow;
+        var due=targets.Where(item=>previous?.Results.FirstOrDefault(result=>result.Provider==item.Item1) is not { } old
+            ||old.CheckedUtc>now||now-old.CheckedUtc>=(old.State=="Verified"?Interval:RetryInterval)).Select(item=>item.Item1).ToHashSet();
+        foreach(var alternative in LinuxCatalog.Alternatives)
+            if(due.Contains(alternative.Provider))due.Add(alternative.Id);
         using var concurrency=new SemaphoreSlim(3);
         var results=await Task.WhenAll(targets.Select(async item=>
         {
-            await concurrency.WaitAsync(token);try{return await Check(item.Item1,item.Item2,item.Item3,token);}finally{concurrency.Release();}
+            if(!due.Contains(item.Item1))return previous!.Results.Single(result=>result.Provider==item.Item1);
+            await concurrency.WaitAsync(token);try{return await Check(item.Item1,item.Item2,item.Item3,token,transport);}finally{concurrency.Release();}
         }));
-        return new(DateTime.UtcNow,results);
+        var report=new WebsiteReport(DateTime.UtcNow,results);
+        return report with{Results=results.Select(result=>
+        {
+            if(result.State=="Verified")return result with{AlternativeProvider=null,AlternativeAddress=null};
+            var alternative=AvailableAlternative(report,result.Provider);
+            var reachable=alternative is null?null:results.Single(row=>row.Provider==alternative.Id);
+            return result with{AlternativeProvider=alternative?.Id,AlternativeAddress=reachable?.OpenAddress};
+        }).ToArray()};
     }
     public static WebsiteReport? Load(string path)
     {
@@ -85,6 +127,13 @@ public static class WebsiteSafety
                 if(result==null||string.IsNullOrWhiteSpace(result.Provider)||string.IsNullOrWhiteSpace(result.Name)||!ids.Add(result.Provider)||result.Address!=Start(result.Provider)||!Uri.TryCreate(result.Address,UriKind.Absolute,out var start)||!Page(result.Provider,start)||
                    (result.FinalAddress!=null&&(!Uri.TryCreate(result.FinalAddress,UriKind.Absolute,out var end)||!Page(result.Provider,end)))||
                    result.State is not ("Verified" or "Restricted" or "Unavailable" or "Blocked"))return null;
+            foreach(var result in report.Results)
+                if(result.AlternativeProvider is not null||result.AlternativeAddress is not null)
+                {
+                    var alternative=LinuxCatalog.Alternatives.SingleOrDefault(item=>item.Id==result.AlternativeProvider&&item.Provider==result.Provider);
+                    if(alternative is null||result.AlternativeAddress is null||!Uri.TryCreate(result.AlternativeAddress,UriKind.Absolute,out var address)
+                        ||!Page(alternative.Id,address)||!report.Results.Any(row=>row.Provider==alternative.Id&&row.State=="Verified"&&(row.FinalAddress??row.Address)==result.AlternativeAddress))return null;
+                }
             return report;
         }
         catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException or ArgumentException or InvalidOperationException){return null;}

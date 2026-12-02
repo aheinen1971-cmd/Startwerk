@@ -8,7 +8,7 @@ public static class WebsiteMonitor
     static readonly CancellationTokenSource Stop=new();
     static Task<WebsiteReport>? current;
     static DateTime lastAttempt;
-    public static bool IsDue()=>WebsiteSafety.Due(WebsiteSafety.Load(ReportPath),DateTime.UtcNow)&&DateTime.UtcNow-lastAttempt>=WebsiteSafety.Interval;
+    public static bool IsDue()=>WebsiteSafety.Due(WebsiteSafety.Load(ReportPath),DateTime.UtcNow)&&DateTime.UtcNow-lastAttempt>=WebsiteSafety.RetryInterval;
     public static Task<WebsiteReport> Refresh(bool force=false)
     {
         lock(Sync)
@@ -20,12 +20,12 @@ public static class WebsiteMonitor
             {
                 WebsiteSafety.Save(ReportPath,current.Result);return current;
             }
-            lastAttempt=DateTime.UtcNow;return current=Run();
+            lastAttempt=DateTime.UtcNow;return current=Run(force?null:cached);
         }
     }
-    static async Task<WebsiteReport> Run()
+    static async Task<WebsiteReport> Run(WebsiteReport? previous)
     {
-        var report=await WebsiteSafety.CheckAll(Stop.Token);WebsiteSafety.Save(ReportPath,report);return report;
+        var report=await WebsiteSafety.CheckAll(Stop.Token,previous);WebsiteSafety.Save(ReportPath,report);return report;
     }
     public static void Cancel()=>Stop.Cancel();
 }

@@ -11,7 +11,7 @@ Startwerk ist die eigenständige USB-Version von Brennwerk. Der bisherige Brennw
 - Datei-Prüfsumme berechnet SHA-256 für vorhandene Dateien und vergleicht auf Wunsch mit dem Wert des Anbieters.
 - Stick prüfen beschreibt die gesamte gemeldete Kapazität mit Testdaten und vergleicht sie beim Zurücklesen. Die Restzeit wird je Phase geschätzt. Beim Abbruch wartet Startwerk auf den laufenden Zugriff und gibt den Stick frei. Stick wiederherstellen richtet ihn anschließend auf Wunsch als exFAT-Datenspeicher ein. Beide Vorgänge löschen Daten auf dem gewählten Stick.
 - Sicherheitsprüfung des USB-Ziels und Eingabe der genauen Datenträgernummer vor dem Löschen.
-- Webseitenprüfung alle sechs Stunden, solange Startwerk geöffnet ist; überfällige Prüfung beim nächsten Start.
+- Webseitenprüfung alle sechs Stunden, solange Startwerk geöffnet ist. Problemseiten und ihre Alternativen werden alle fünf Minuten erneut geprüft. Für hinterlegte Alternativquellen wird beim Öffnen einer ausgefallenen Hauptseite ein frisch geprüfter Zugang verwendet. Überfällige Prüfungen werden beim nächsten Start nachgeholt.
 - Eigener signierter GitHub-Updatekanal und eigene Einstellungen unter `%LOCALAPPDATA%\Startwerk`.
 
 Die einzelne `Startwerk.exe` enthält das USB-Modul. Eine zusätzliche `usb.ps1` ist nicht nötig. Der Windows-Downloadassistent benötigt die Microsoft Edge WebView2 Runtime.

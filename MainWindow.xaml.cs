@@ -25,11 +25,11 @@ public partial class MainWindow : Window
         try
         {
             var previous=WebsiteSafety.Load(WebsiteMonitor.ReportPath);
-            if(previous!=null){int warnings=previous.Results.Count(r=>r.State!="Verified");WebsiteButton.Content=warnings==0?"Webseiten: geprüft":$"Webseiten: {warnings} Hinweise";}
+            if(previous!=null){WebsiteButton.Content=previous.ButtonText;WebsiteButton.ToolTip=previous.Summary;}
             if(!WebsiteMonitor.IsDue())return;
-            var report=await WebsiteMonitor.Refresh();int problems=report.Results.Count(r=>r.State!="Verified");
-            WebsiteButton.Content=problems==0?"Webseiten: geprüft":$"Webseiten: {problems} Hinweise";
-            AddLog($"Webseitenprüfung abgeschlossen: {report.Results.Count(r=>r.State=="Verified")} Adressen bestätigt, {problems} Hinweise. Nächste Prüfung in 6 Stunden.");
+            var report=await WebsiteMonitor.Refresh();
+            WebsiteButton.Content=report.ButtonText;WebsiteButton.ToolTip=report.Summary;
+            AddLog($"Webseitenprüfung abgeschlossen. {report.Summary}. Nächste Prüfung {WebsiteSafety.NextCheck(report).ToLocalTime():HH:mm}.");
             if(report.Results.Any(r=>r.State is "Blocked" or "Unavailable"))await CheckUpdatesOnStartup(true);
         }
         catch(OperationCanceledException){}

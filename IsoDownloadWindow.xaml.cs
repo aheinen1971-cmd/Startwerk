@@ -260,10 +260,10 @@ public partial class IsoDownloadWindow : Window
         if(working)return;cancellation=new CancellationTokenSource();SetWorking(true);Status.Text="Adresse und Weiterleitungen vor dem Öffnen prüfen …";
         try
         {
-            var result=await WebsiteSafety.Check(provider,name,address,cancellation.Token);
+            var result=await WebsiteSafety.CheckWithAlternative(provider,name,address,cancellation.Token);
             if(!result.CanOpen)throw new IOException(result.Message);
-            Process.Start(new ProcessStartInfo(result.FinalAddress!){UseShellExecute=true})?.Dispose();
-            Status.Text="Geprüfte Anbieteradresse geöffnet. Weitere Navigation wird vom externen Browser verwaltet.";
+            Process.Start(new ProcessStartInfo(result.OpenAddress){UseShellExecute=true})?.Dispose();
+            Status.Text=result.AlternativeAddress is not null?"Hauptseite derzeit nicht automatisch erreichbar. Geprüfte Alternative geöffnet.":"Geprüfte Anbieteradresse geöffnet. Weitere Navigation wird vom externen Browser verwaltet.";
         }
         catch(OperationCanceledException){Status.Text="Seitenprüfung abgebrochen";}
         catch(Exception ex){Status.Text="Webseite nicht geöffnet";AddLog(ex.Message);}
