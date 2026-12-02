@@ -1,5 +1,5 @@
-Startwerk 0.5.1
+Startwerk 0.6.0
 
-Problemseiten und ihre hinterlegten Alternativen werden alle fünf Minuten erneut geprüft, solange Startwerk geöffnet ist. Die vollständige Prüfung aller Adressen bleibt im Sechs-Stunden-Rhythmus.
+Der lokale KI-Assistent erklärt Webseitenprobleme, verfügbare Alternativen sowie Hinweise zu USB-Vorgängen. Er verwendet Ollama und das lokale Modell qwen3:4b auf dem eigenen PC.
 
-Für MX Linux, Lubuntu und Raspberry Pi OS werden verfügbare Alternativen automatisch erkannt. Beim Öffnen einer ausgefallenen Hauptseite verwendet Startwerk eine frisch geprüfte Alternative. Der Prüfbericht zeigt erreichbare Alternativen und echte Verbindungsprobleme getrennt an.
+Bei neuen Webseitenproblemen kann automatisch eine Einschätzung erstellt werden. Unveränderte Befunde werden zusammengefasst. Für die Diagnose fallen keine API-Gebühren an. Laufzeit und Modell werden einmalig eingerichtet.

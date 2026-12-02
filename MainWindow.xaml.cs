@@ -25,11 +25,12 @@ public partial class MainWindow : Window
         try
         {
             var previous=WebsiteSafety.Load(WebsiteMonitor.ReportPath);
-            if(previous!=null){WebsiteButton.Content=previous.ButtonText;WebsiteButton.ToolTip=previous.Summary;}
+            if(previous!=null){WebsiteButton.Content=previous.ButtonText;WebsiteButton.ToolTip=previous.Summary;_=DiagnoseWebsites(previous);}
             if(!WebsiteMonitor.IsDue())return;
             var report=await WebsiteMonitor.Refresh();
             WebsiteButton.Content=report.ButtonText;WebsiteButton.ToolTip=report.Summary;
             AddLog($"Webseitenprüfung abgeschlossen. {report.Summary}. Nächste Prüfung {WebsiteSafety.NextCheck(report).ToLocalTime():HH:mm}.");
+            _=DiagnoseWebsites(report);
             if(report.Results.Any(r=>r.State is "Blocked" or "Unavailable"))await CheckUpdatesOnStartup(true);
         }
         catch(OperationCanceledException){}
@@ -81,9 +82,14 @@ public partial class MainWindow : Window
         updateTimer.Tick+=(_,_)=>{try{if(pendingUpdate!=null&&CanAutoInstall())InstallPreparedUpdate(pendingUpdate);}catch(Exception ex){updateTimer.Stop();AddLog("Update: "+ex.Message);}};
         websiteTimer.Tick+=async(_,_)=>await CheckWebsites();
         Loaded+=async(_,_)=>{await Refresh();if(!Environment.GetCommandLineArgs().Contains("--preview")){websiteTimer.Start();_=CheckWebsites();await CheckUpdatesOnStartup();}};
-        Closed+=(_,_)=>{updateTimer.Stop();websiteTimer.Stop();WebsiteMonitor.Cancel();ReleasePreparedImage();};
+        Closed+=(_,_)=>{updateTimer.Stop();websiteTimer.Stop();WebsiteMonitor.Cancel();assistantStop.Cancel();ReleasePreparedImage();};
     }
-    void AddLog(string text)=>Dispatcher.Invoke(()=>{Log.AppendText($"{DateTime.Now:HH:mm:ss}  {text}{Environment.NewLine}");Log.ScrollToEnd();});
+    void AddLog(string text)=>Dispatcher.Invoke(()=>
+    {
+        recentDiagnostics.Enqueue(text.Length>500?text[..500]:text);
+        while(recentDiagnostics.Count>30)recentDiagnostics.Dequeue();
+        Log.AppendText($"{DateTime.Now:HH:mm:ss}  {text}{Environment.NewLine}");Log.ScrollToEnd();
+    });
     async void ModeChanged(object sender,RoutedEventArgs e)
     {
         if(!IsLoaded||selectingSource)return;

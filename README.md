@@ -34,6 +34,14 @@ Für Windows-x64-Medien mit UEFI-Startdatei kann Startwerk eine lokale, schreibg
 
 Im Windows-Bereich schlagen „Moderner PC“, „Älterer PC“ und „Beide PC-Typen“ ein Startverfahren vor. Die ausgewählte ISO muss es unterstützen. Beim Schreiben und Rücklesen werden Geschwindigkeit und Restzeit für die jeweilige Phase angezeigt.
 
+## Lokaler KI-Assistent
+
+Der Assistent verwendet Ollama mit dem lokalen Modell `qwen3:4b`. Die Verbindung ist auf `127.0.0.1:11434` festgelegt. Diagnosedaten werden dem lokalen Modell übergeben. Erklärungen erscheinen im Assistentenfenster als Text.
+
+Über „Lokaler KI-Assistent“ lassen sich Ollama einrichten, der lokale Dienst starten und das Modell einmalig laden. Das Modell benötigt ungefähr 2,5 GB Download. Die Laufzeit benötigt zusätzlichen Platz. Für die lokale Diagnose fallen keine API-Gebühren an.
+
+Neue Webseitenprobleme werden bei bereitem Modell automatisch erklärt. Ein unveränderter Fehlerzustand löst keine weitere Diagnose aus. Die Option kann im Assistenten deaktiviert werden. Auf Knopfdruck kann die KI auch den letzten Stickpass und die letzten Programmhinweise zur Diagnose verwenden. Die Webseiten- und USB-Prüfungen laufen weiterhin über die geprüften Programmfunktionen.
+
 ## Bauen
 
 ```powershell
