@@ -28,23 +28,32 @@ function Test-UnformattedRemovableLayout($Disk, $Partitions) {
         $Partitions[0].Offset -eq 0 -and $Partitions[0].Size -eq $Disk.Size -and
         [int][char]$Partitions[0].DriveLetter -eq 0)
 }
-function Initialize-RestoredUsb($Request) {
+function Test-ClearedRemovableLayout($Disk, $Partitions) {
+    return ($Disk.PartitionStyle -eq 'MBR' -and
+        ($Partitions.Count -eq 0 -or (Test-UnformattedRemovableLayout $Disk $Partitions)))
+}
+function Initialize-RestoredUsb($Request, [ValidateSet('GPT','MBR')][string]$PartitionStyle='GPT') {
     $disk=Get-CheckedDisk $Request
     if ($disk.PartitionStyle -ne 'RAW') { $disk | Clear-Disk -RemoveData -RemoveOEM -Confirm:$false }
     $disk=Get-CheckedDisk $Request
     if ($disk.PartitionStyle -eq 'RAW') {
-        $disk | Initialize-Disk -PartitionStyle GPT | Out-Null
+        $disk | Initialize-Disk -PartitionStyle $PartitionStyle | Out-Null
     } else {
         # Windows can report an unformatted removable device as one partition starting at byte zero.
-        $partitions=@(Get-Partition -Disk $disk)
-        if (!(Test-UnformattedRemovableLayout $disk $partitions)) { throw 'USB-Datentraeger wurde nicht vollstaendig geleert.' }
-        Write-Output 'Windows meldet eine unformatierte Gesamtpartition. Partitionslayout wird neu eingerichtet.'
+        $partitions=@(Get-Partition | Where-Object DiskNumber -eq $disk.Number)
+        if (!(Test-ClearedRemovableLayout $disk $partitions)) { throw 'USB-Datentraeger wurde nicht vollstaendig geleert.' }
+        # Clear-Disk can leave a valid but empty MBR on removable USB media.
+        if ($PartitionStyle -eq 'MBR' -and $partitions.Count -eq 0) {
+            Write-Output 'Leerer MBR-Datentraeger erkannt. Neue USB-Partition wird eingerichtet.'
+            return
+        }
+        Write-Output 'Windows meldet ein leeres Wechselmedium. Partitionslayout wird neu eingerichtet.'
         $scriptPath=Join-Path ([IO.Path]::GetTempPath()) ('Startwerk-diskpart-'+[guid]::NewGuid()+'.txt')
         try {
-            @("select disk $([int]$disk.Number)",'clean','convert gpt') | Set-Content -LiteralPath $scriptPath -Encoding ascii
+            @("select disk $([int]$disk.Number)",'clean',('convert '+$PartitionStyle.ToLowerInvariant())) | Set-Content -LiteralPath $scriptPath -Encoding ascii
             Assert-LocalSource $scriptPath $disk.Number
             $disk=Get-CheckedDisk $Request
-            if (!(Test-UnformattedRemovableLayout $disk @(Get-Partition -Disk $disk))) { throw 'USB-Partitionslayout hat sich geaendert.' }
+            if (!(Test-ClearedRemovableLayout $disk @(Get-Partition | Where-Object DiskNumber -eq $disk.Number))) { throw 'USB-Partitionslayout hat sich geaendert.' }
             & (Join-Path $env:SystemRoot 'System32\diskpart.exe') /s $scriptPath | Write-Output
             if ($LASTEXITCODE -ne 0) { throw "Partitionslayout konnte nicht neu eingerichtet werden (DiskPart-Code $LASTEXITCODE)." }
         } finally {
@@ -484,6 +493,12 @@ if ($SelfTest) {
     }
     $layout.PartitionStyle='GPT'
     if (Test-UnformattedRemovableLayout $layout @($pseudoPartition)) { throw 'GPT als unformatierte Gesamtpartition erkannt.' }
+    if (Test-ClearedRemovableLayout $layout @()) { throw 'GPT als leerer MBR erkannt.' }
+    $layout.PartitionStyle='MBR'
+    if (!(Test-ClearedRemovableLayout $layout @())) { throw 'Leerer MBR nach Clear-Disk nicht erkannt.' }
+    if (!(Test-ClearedRemovableLayout $layout @($pseudoPartition))) { throw 'Gesamtpartition nach Clear-Disk nicht erkannt.' }
+    if (Test-ClearedRemovableLayout $layout @([pscustomobject]@{Offset=1MB;Size=15MB;DriveLetter='H'})) { throw 'Echte Partition als geleerter Datentraeger erkannt.' }
+    Write-Output 'PASS: empty removable MBR after Clear-Disk accepted; GPT and real partitions excluded.'
     Write-Output 'PASS: removable whole-disk layout recognized and ordinary partitions excluded.'
     $memory=New-Object IO.MemoryStream
     try {
@@ -683,13 +698,11 @@ try {
             if ($unchangedSize + $splitSize + 512MB -gt $partitionSize) { throw 'Die geteilte Windows-Installation passt nicht auf das Ziel.' }
         }
         [StartwerkNative]::CheckAvailable($volumes)
-        $disk = Get-CheckedDisk $request
         Write-Output "USB $($disk.Number): Partitionstabelle wird neu erstellt ..."
-        if ($disk.PartitionStyle -ne 'RAW') { $disk | Clear-Disk -RemoveData -RemoveOEM -Confirm:$false }
-        $disk = Get-Disk -Number $request.Number
         $style = if ($bootMode -eq 'UEFI') { 'GPT' } else { 'MBR' }
-        if ($disk.PartitionStyle -ne 'RAW') { throw 'USB-Datentraeger wurde nicht vollstaendig geleert.' }
-        $disk | Initialize-Disk -PartitionStyle $style | Out-Null
+        Initialize-RestoredUsb $request $style
+        $disk = Get-CheckedDisk $request
+        if ($disk.PartitionStyle -ne $style) { throw 'USB-Partitionsstil stimmt nicht mit dem gewaehlten Startmodus ueberein.' }
         if ($style -eq 'GPT') {
             $partition = New-Partition -DiskNumber $request.Number -Size $partitionSize -AssignDriveLetter -GptType '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'
         } else {

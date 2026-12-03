@@ -11,6 +11,7 @@ Startwerk ist die eigenständige USB-Version von Brennwerk. Der bisherige Brennw
 - Datei-Prüfsumme berechnet SHA-256 für vorhandene Dateien und vergleicht auf Wunsch mit dem Wert des Anbieters.
 - Stick prüfen beschreibt die gesamte gemeldete Kapazität mit Testdaten und vergleicht sie beim Zurücklesen. Die Restzeit wird je Phase geschätzt. Beim Abbruch wartet Startwerk auf den laufenden Zugriff und gibt den Stick frei. Stick wiederherstellen richtet ihn anschließend auf Wunsch als exFAT-Datenspeicher ein. Beide Vorgänge löschen Daten auf dem gewählten Stick.
 - Sicherheitsprüfung des USB-Ziels und Eingabe der genauen Datenträgernummer vor dem Löschen.
+- Ein nach dem Löschen weiterhin als MBR gemeldeter, partitionsloser USB-Stick wird ab Version 0.7.1 als leer erkannt. Das Windows-Schreiben verwendet dieselbe abgesicherte Layout-Vorbereitung wie die Wiederherstellung; vorhandene Datenpartitionen werden nicht als leer akzeptiert.
 - Webseitenprüfung alle sechs Stunden, solange Startwerk geöffnet ist. Problemseiten und ihre Alternativen werden alle fünf Minuten erneut geprüft. Für hinterlegte Alternativquellen wird beim Öffnen einer ausgefallenen Hauptseite ein frisch geprüfter Zugang verwendet. Überfällige Prüfungen werden beim nächsten Start nachgeholt.
 - Eigener signierter GitHub-Updatekanal und eigene Einstellungen unter `%LOCALAPPDATA%\Startwerk`.
 
@@ -21,6 +22,8 @@ Startwerk enthält keine Disc-Brenn-, Disc-Lese-, Medienexport- oder Daten-ISO-E
 Die Alternativquellen für MX, Lubuntu und Raspberry Pi öffnen Downloadseiten im Browser. Die automatische aktuelle ISO-Auswahl samt Prüfsumme unterstützt Ubuntu, Debian, Fedora sowie Linux Mint Cinnamon, MATE und Xfce.
 
 Die automatischen Tests schreiben keine echten USB-Sticks. Mit Version 0.3.0 wurde ein Windows-USB-Abbild in einer UEFI-VM mit aktivem Secure Boot bis zum Windows-Setup gestartet. Ob es auf einem bestimmten Rechner startet, hängt auch von den Schlüsseln und Sperrlisten seiner Firmware und den Startdateien des Abbilds ab.
+
+Für Version 0.7.1 wurde zusätzlich ein ausdrücklich freigegebener echter USB-Stick zuerst mit Debian und anschließend mit Windows beschrieben und zurückgelesen. Direkte schreibgeschützte Starts dieses Sticks erreichten den Debian-Installer unter UEFI sowie das Windows-Setup unter UEFI und BIOS. Der Windows-Start am eigenen PC wurde vom Nutzer bestätigt. Eine vollständige Windows-Installation war nicht Teil dieses Tests.
 
 ## Stickpass und optionale UEFI-Bootprobe
 
