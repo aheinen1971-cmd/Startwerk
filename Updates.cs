@@ -12,7 +12,11 @@ namespace Startwerk;
 public sealed record SignedUpdate(string Payload, string Signature);
 public sealed record UpdatePayload(string Repository, string Version, string Tag, string Asset, string Sha256, long Size, string Notes);
 public sealed record AvailableUpdate(SignedUpdate Envelope, UpdatePayload Payload);
-public sealed record PreparedUpdate(AvailableUpdate Update, string Directory, string PayloadPath);
+public sealed record PreparedUpdate(AvailableUpdate Update, string Directory, string PayloadPath) : IDisposable
+{
+    internal IDisposable? Lease { get; init; }
+    public void Dispose() => Lease?.Dispose();
+}
 public sealed record InstallRequest(SignedUpdate Envelope, string Repository, string Target, string OldSha256, int ParentId, long ParentStartTicks);
 public sealed class UpdateSettings
 {
@@ -25,6 +29,8 @@ public static class Updates
 {
     public static readonly string StateDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Startwerk");
     public static string CacheDirectory => Path.Combine(StateDirectory, "Updates");
+    internal static readonly UpdateCache Cache = new(CacheDirectory);
+    public static UpdateCleanupResult CleanupCache() => Cache.Cleanup(DateTimeOffset.UtcNow);
     public static Version CurrentVersion => Normalize(typeof(Updates).Assembly.GetName().Version!);
     public static string VersionText => $"{CurrentVersion.Major}.{CurrentVersion.Minor}.{CurrentVersion.Build}";
     public static string PublicKey
@@ -108,12 +114,12 @@ public static class Updates
         return new(envelope,payload);
     }
     public static async Task<PreparedUpdate> Download(AvailableUpdate update,Action<string> log,CancellationToken token=default,HttpClient? transport=null,string? publicKey=null)
+        => await DownloadUsingCache(update,log,Cache,token,transport,publicKey);
+    internal static async Task<PreparedUpdate> DownloadUsingCache(AvailableUpdate update,Action<string> log,UpdateCache cache,CancellationToken token=default,HttpClient? transport=null,string? publicKey=null)
     {
         var payload=Verify(update.Envelope,update.Payload.Repository,publicKey);
         if(payload!=update.Payload)throw new IOException("Update-Angaben wurden verändert.");
-        Directory.CreateDirectory(CacheDirectory);string folder=Path.Combine(CacheDirectory,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
-        string path=Path.Combine(folder,"payload.exe");
-        try
+        return await cache.Prepare(update,log,async path =>
         {
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);timeout.CancelAfter(TimeSpan.FromMinutes(20));
             using var owned=transport==null?CreateClient():null;var client=transport??owned!;
@@ -135,9 +141,8 @@ public static class Updates
             }
             if(total!=payload.Size || !Convert.ToHexString(hash.GetHashAndReset()).Equals(payload.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Update-Prüfsumme stimmt nicht. Die Datei wird nicht installiert.");
             using(var check=File.OpenRead(path)){if(check.ReadByte()!=0x4d||check.ReadByte()!=0x5a)throw new IOException("Update ist keine Windows-Programmdatei.");}
-            log("Update heruntergeladen; Signatur, Größe und SHA-256 geprüft.");return new(update,folder,path);
-        }
-        catch {if(File.Exists(path))File.Delete(path);throw;}
+            log("Update heruntergeladen; Signatur, Größe und SHA-256 geprüft.");
+        },token);
     }
     public static void BeginInstall(PreparedUpdate prepared)
     {
@@ -145,18 +150,39 @@ public static class Updates
         if(Normalize(Version.Parse(payload.Version))<=CurrentVersion)throw new IOException("Diese Update-Version ist nicht neuer als die installierte Version.");
         string self=Environment.ProcessPath??throw new IOException("Programmpfad fehlt.");
         if(Path.GetFileNameWithoutExtension(self).Equals("dotnet",StringComparison.OrdinalIgnoreCase))throw new IOException("Automatische Installation ist nur in der veröffentlichten EXE verfügbar.");
-        RejectRedirected(self);ValidateStage(prepared.Directory);
-        string helper=Path.Combine(prepared.Directory,"updater.exe"),request=Path.Combine(prepared.Directory,"install.json");
-        File.Copy(self,helper,false);
         using var process=Process.GetCurrentProcess();
-        var command=new InstallRequest(prepared.Update.Envelope,prepared.Update.Payload.Repository,Path.GetFullPath(self),Hash(self),process.Id,process.StartTime.ToUniversalTime().Ticks);
-        File.WriteAllText(request,JsonSerializer.Serialize(command,Json));
+        string request=PrepareInstallation(prepared,self,process.Id,process.StartTime.ToUniversalTime().Ticks,Cache);
+        string helper=Path.Combine(Path.GetDirectoryName(request)!,"updater.exe");
         var psi=new ProcessStartInfo(helper){UseShellExecute=false,CreateNoWindow=true};psi.ArgumentList.Add("--apply-update");psi.ArgumentList.Add(request);
         using var helperProcess=Process.Start(psi)??throw new IOException("Update-Hilfsprozess konnte nicht gestartet werden.");
     }
-    public static void Apply(string requestPath,string? verificationKey=null)
+    internal static string PrepareInstallation(PreparedUpdate prepared,string self,int parentId,long parentTicks,UpdateCache cache,string? publicKey=null)
     {
-        string folder=Path.GetDirectoryName(Path.GetFullPath(requestPath))!;ValidateStage(folder);
+        var payload=Verify(prepared.Update.Envelope,prepared.Update.Payload.Repository,publicKey);
+        if(payload!=prepared.Update.Payload)throw new IOException("Update-Angaben wurden verändert.");
+        RejectRedirected(self);cache.ValidateStage(prepared.Directory);
+        if(Path.GetFullPath(prepared.PayloadPath)!=Path.Combine(Path.GetFullPath(prepared.Directory),"payload.exe"))throw new IOException("Ungültiger Update-Dateipfad.");
+        using var catalog=cache.OpenCatalog();
+        string folder=cache.CreateInstallStage();
+        // Installation uses its own stage: two copies of Startwerk can share one download.
+        using(var input=new FileStream(prepared.PayloadPath,FileMode.Open,FileAccess.Read,FileShare.Read))
+        {
+            RejectRedirected(prepared.PayloadPath);
+            if(input.Length!=payload.Size||!Convert.ToHexString(SHA256.HashData(input)).Equals(payload.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Update-Datei wurde nach dem Download verändert.");
+            input.Position=0;using var output=new FileStream(Path.Combine(folder,"payload.exe"),FileMode.CreateNew,FileAccess.Write,FileShare.None);input.CopyTo(output);output.Flush(true);
+        }
+        File.Copy(self,Path.Combine(folder,"updater.exe"),false);
+        string request=Path.Combine(folder,"install.json");
+        cache.WriteText(folder,"install.json",JsonSerializer.Serialize(new InstallRequest(prepared.Update.Envelope,prepared.Update.Payload.Repository,Path.GetFullPath(self),Hash(self),parentId,parentTicks),Json));
+        return request;
+    }
+    public static void Apply(string requestPath,string? verificationKey=null)
+        => ApplyUsingCache(requestPath,Cache,verificationKey);
+    internal static void ApplyUsingCache(string requestPath,UpdateCache cache,string? verificationKey=null)
+    {
+        using var catalog=cache.OpenCatalog();
+        string folder=Path.GetDirectoryName(Path.GetFullPath(requestPath))!;cache.ValidateStage(folder);
+        using var installation=UpdateCache.OpenExclusive(Path.Combine(folder,"download.lock"));
         string self=Path.GetFullPath(Environment.ProcessPath!);
         if(self!=Path.Combine(folder,"updater.exe") || Path.GetFullPath(requestPath)!=Path.Combine(folder,"install.json"))throw new IOException("Ungültiger Update-Arbeitsordner.");
         var request=JsonSerializer.Deserialize<InstallRequest>(File.ReadAllText(requestPath),Json)??throw new IOException("Update-Auftrag fehlt.");
@@ -184,7 +210,7 @@ public static class Updates
             if(!Hash(target).Equals(request.OldSha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Programmdatei wurde während des Updates verändert.");
             File.Copy(target,backup,false);File.Replace(temporary,target,null);replaced=true;
             Process.Start(new ProcessStartInfo(target){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(target)!})?.Dispose();
-            File.WriteAllText(Path.Combine(folder,"result.txt"),"Update auf "+payload.Version+" installiert.");
+            cache.WriteText(folder,"result.txt","Update auf "+payload.Version+" installiert.");
         }
         catch
         {
@@ -197,13 +223,209 @@ public static class Updates
         finally {if(File.Exists(temporary))File.Delete(temporary);}
     }
     public static string Hash(string path){using var stream=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(stream));}
-    static void ValidateStage(string folder)
-    {
-        folder=Path.GetFullPath(folder);string prefix=Path.TrimEndingDirectorySeparator(Path.GetFullPath(CacheDirectory))+Path.DirectorySeparatorChar;
-        if(!folder.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)||Path.GetDirectoryName(folder)!=Path.TrimEndingDirectorySeparator(prefix)||!Guid.TryParseExact(Path.GetFileName(folder),"N",out _))throw new IOException("Ungültiger Update-Arbeitsordner.");RejectRedirected(folder);
-    }
-    static void RejectRedirected(string path)
+    internal static void RejectRedirected(string path)
     {
         string? item=Path.GetFullPath(path);while(item!=null){if((File.Exists(item)||Directory.Exists(item))&&(File.GetAttributes(item)&FileAttributes.ReparsePoint)!=0)throw new IOException("Umgeleiteter Update-Pfad ist nicht zulässig.");item=Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(item));}
+    }
+}
+
+public sealed record UpdateCleanupResult(int RemovedDownloads,int TrimmedInstallations,int RemovedBackups,int Skipped)
+{
+    public bool Changed => RemovedDownloads+TrimmedInstallations+RemovedBackups>0;
+    public bool Busy { get; init; }
+}
+
+internal sealed class UpdateCache(string root,Func<bool>? legacyProcessActive=null)
+{
+    readonly string root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+    readonly Func<bool> legacyActive=legacyProcessActive??OtherUpdateProcessRunning;
+    static readonly HashSet<string> KnownFiles=new(StringComparer.OrdinalIgnoreCase)
+    {"payload.exe","payload.partial","stage.json","stage.json.tmp","ready.json","ready.json.tmp","download.lock","use.lock","updater.exe","install.json","install.json.tmp","previous.exe","result.txt","result.txt.tmp"};
+    sealed record StageInfo(string Kind);
+    static bool IsSharingViolation(IOException ex) => (ex.HResult&0xffff) is 32 or 33;
+    void EnsureRoot(){Updates.RejectRedirected(root);Directory.CreateDirectory(root);Updates.RejectRedirected(root);}
+    internal static FileStream OpenExclusive(string path)
+    {
+        Updates.RejectRedirected(path);
+        var stream=new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+        try{Updates.RejectRedirected(path);return stream;}catch{stream.Dispose();throw;}
+    }
+    internal FileStream OpenCatalog()
+    {
+        EnsureRoot();string path=Path.Combine(root,"cache.lock");Updates.RejectRedirected(path);
+        // Shared across active operations; cleanup takes the same file exclusively.
+        for(int attempt=0;;attempt++)
+        {
+            try{return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.ReadWrite);}
+            catch(IOException ex)when(IsSharingViolation(ex)&&attempt<200){Thread.Sleep(25);}
+        }
+    }
+    async Task<FileStream> OpenCatalogAsync(CancellationToken token)
+    {
+        EnsureRoot();string path=Path.Combine(root,"cache.lock");Updates.RejectRedirected(path);
+        while(true){token.ThrowIfCancellationRequested();try{return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.ReadWrite);}catch(IOException ex)when(IsSharingViolation(ex)){await Task.Delay(50,token);}}
+    }
+    internal void ValidateStage(string folder)
+    {
+        folder=Path.GetFullPath(folder);
+        if(!string.Equals(Path.GetDirectoryName(folder),root,StringComparison.OrdinalIgnoreCase)||!Guid.TryParseExact(Path.GetFileName(folder),"N",out _))throw new IOException("Ungültiger Update-Arbeitsordner.");
+        Updates.RejectRedirected(folder);
+    }
+    void WriteStage(string folder,string kind)
+        =>WriteText(folder,"stage.json",JsonSerializer.Serialize(new StageInfo(kind)));
+    internal void WriteText(string folder,string name,string text)
+    {
+        ValidateStage(folder);
+        if(name is not ("stage.json" or "ready.json" or "install.json" or "result.txt"))throw new IOException("Unbekannte Update-Metadatei.");
+        string path=Path.Combine(folder,name),temp=path+".tmp";
+        Updates.RejectRedirected(path);Updates.RejectRedirected(temp);
+        // Never truncate an existing inode: a hard link must not redirect an elevated write.
+        if(File.Exists(temp))File.Delete(temp);
+        try
+        {
+            using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {output.Write(Encoding.UTF8.GetBytes(text));output.Flush(true);}
+            File.Move(temp,path,true);
+        }
+        finally{if(File.Exists(temp))File.Delete(temp);}
+    }
+    internal string CreateInstallStage()
+    {
+        string folder=Path.Combine(root,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);ValidateStage(folder);WriteStage(folder,"installation");return folder;
+    }
+    static async Task<bool> Matches(string path,UpdatePayload payload,CancellationToken token)
+    {
+        if(!File.Exists(path))return false;
+        Updates.RejectRedirected(path);
+        using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,1024*1024,FileOptions.Asynchronous|FileOptions.SequentialScan);
+        return input.Length==payload.Size&&input.ReadByte()==0x4d&&input.ReadByte()==0x5a&&await HashMatches(input,payload.Sha256,token);
+    }
+    static async Task<bool> HashMatches(FileStream input,string expected,CancellationToken token)
+    {input.Position=0;return Convert.ToHexString(await SHA256.HashDataAsync(input,token)).Equals(expected,StringComparison.OrdinalIgnoreCase);}
+    internal async Task<PreparedUpdate> Prepare(AvailableUpdate update,Action<string> log,Func<string,Task> transfer,CancellationToken token)
+    {
+        string identity=update.Payload.Repository.ToUpperInvariant()+"\n"+update.Payload.Version+"\n"+update.Payload.Sha256.ToUpperInvariant()+"\n"+update.Payload.Size;
+        string folder=Path.Combine(root,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..32].ToLowerInvariant());
+        bool completed=false;
+        try
+        {
+            using var catalog=await OpenCatalogAsync(token);
+            Directory.CreateDirectory(folder);ValidateStage(folder);
+            FileStream? download=null;bool waiting=false;int last=-1;
+            while(download==null)
+            {
+                token.ThrowIfCancellationRequested();
+                try{download=OpenExclusive(Path.Combine(folder,"download.lock"));}
+                catch(IOException ex)when(IsSharingViolation(ex))
+                {
+                    if(!waiting){log("Dieses Update wird bereits geladen. Der gemeinsame Download wird verwendet.");waiting=true;}
+                    string partial=Path.Combine(folder,"payload.partial");Updates.RejectRedirected(partial);
+                    if(File.Exists(partial))
+                    {
+                        int percent=(int)Math.Min(100,new FileInfo(partial).Length*100/update.Payload.Size);
+                        if(percent/10!=last){last=percent/10;log($"Gemeinsamer Update-Download: {percent} %");}
+                    }
+                    await Task.Delay(100,token);
+                }
+            }
+            using(download)
+            {
+                string path=Path.Combine(folder,"payload.exe"),partial=Path.Combine(folder,"payload.partial"),ready=Path.Combine(folder,"ready.json");
+                if(!await Matches(path,update.Payload,token))
+                {
+                    // A prepared download is leased until its consumer is done.
+                    using(var mutation=OpenExclusive(Path.Combine(folder,"use.lock")))
+                    {
+                        WriteStage(folder,"download");
+                        foreach(string old in new[]{path,partial,ready}){Updates.RejectRedirected(old);if(File.Exists(old))File.Delete(old);}
+                        await transfer(partial);
+                        token.ThrowIfCancellationRequested();
+                        File.Move(partial,path);
+                    }
+                }
+                else log("Bereits geladenes Update erneut geprüft. Kein weiterer Download erforderlich.");
+                WriteText(folder,"ready.json",JsonSerializer.Serialize(update.Envelope));
+                WriteStage(folder,"download");
+                string leasePath=Path.Combine(folder,"use.lock");Updates.RejectRedirected(leasePath);
+                var lease=new FileStream(leasePath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.ReadWrite);
+                completed=true;return new(update,folder,path){Lease=lease};
+            }
+        }
+        finally
+        {
+            if(!completed)
+            {
+                // Failed/cancelled owners leave only their own stage for safe cleanup.
+                // A waiting caller's cancellation must never delete the owner's data.
+                try{Cleanup(DateTimeOffset.UtcNow,folder);}catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+        }
+    }
+    internal UpdateCleanupResult Cleanup(DateTimeOffset now,string? onlyFolder=null)
+    {
+        if(!Directory.Exists(root))return new(0,0,0,0);
+        EnsureRoot();FileStream catalog;
+        try{catalog=OpenExclusive(Path.Combine(root,"cache.lock"));}catch(IOException ex)when(IsSharingViolation(ex)){return new(0,0,0,1){Busy=true};}
+        using(catalog)
+        {
+            int downloads=0,trimmed=0,backups=0,skipped=0;bool busy=false;
+            foreach(string folder in onlyFolder==null?Directory.GetDirectories(root):new[]{onlyFolder})
+            {
+                try
+                {
+                    ValidateStage(folder);if(!Directory.Exists(folder))continue;
+                    if(Directory.GetDirectories(folder).Length!=0){skipped++;continue;}
+                    var files=Directory.GetFiles(folder);
+                    if(files.Any(p=>!KnownFiles.Contains(Path.GetFileName(p)))){skipped++;continue;}
+                    foreach(string file in files)Updates.RejectRedirected(file);
+                    // Probe every file before deleting anything. Legacy versions do not own cache locks.
+                    var handles=new List<FileStream>();
+                    try{foreach(string file in files)handles.Add(new FileStream(file,FileMode.Open,FileAccess.ReadWrite,FileShare.None));}
+                    finally{foreach(var handle in handles)handle.Dispose();}
+                    string meta=Path.Combine(folder,"stage.json"),result=Path.Combine(folder,"result.txt");
+                    if(File.Exists(meta)&&new FileInfo(meta).Length>256){skipped++;continue;}
+                    string? kind=File.Exists(meta)?JsonSerializer.Deserialize<StageInfo>(File.ReadAllText(meta))?.Kind:null;
+                    if(File.Exists(meta)&&kind is not ("download" or "installation")){skipped++;continue;}
+                    bool install=File.Exists(Path.Combine(folder,"install.json"))||File.Exists(Path.Combine(folder,"previous.exe"))||kind=="installation";
+                    DateTime latest=files.Length==0?Directory.GetLastWriteTimeUtc(folder):files.Max(File.GetLastWriteTimeUtc);
+                    if(install)
+                    {
+                        // Failed installations retain all recovery evidence. Successful ones keep the backup for 30 days.
+                        if(!File.Exists(result)||new FileInfo(result).Length>128||!Regex.IsMatch(File.ReadAllText(result),@"^Update auf [0-9]+\.[0-9]+\.[0-9]+ installiert\.$"))
+                        {
+                            if(File.Exists(Path.Combine(folder,"previous.exe"))||now-latest<TimeSpan.FromDays(1)||legacyActive()){skipped++;continue;}
+                            foreach(string file in files)File.Delete(file);
+                            Directory.Delete(folder,false);downloads++;continue;
+                        }
+                        var age=now-File.GetLastWriteTimeUtc(result);
+                        if(kind!="installation"&&age<TimeSpan.FromHours(1)){skipped++;continue;}
+                        if(age<TimeSpan.FromDays(30))
+                        {
+                            bool changed=false;foreach(string name in new[]{"payload.exe","payload.partial","updater.exe"}){string p=Path.Combine(folder,name);if(File.Exists(p)){File.Delete(p);changed=true;}}
+                            if(changed)trimmed++;continue;
+                        }
+                    }
+                    else if(kind=="download")
+                    {
+                        if(File.Exists(Path.Combine(folder,"ready.json"))&&File.Exists(Path.Combine(folder,"payload.exe"))&&now-File.GetLastWriteTimeUtc(meta)<TimeSpan.FromDays(7)){skipped++;continue;}
+                    }
+                    else
+                    {
+                        // Old unmarked stages are only removed after a day and with no other updater process running.
+                        if(kind!=null||now-latest<TimeSpan.FromDays(1)||legacyActive()){skipped++;continue;}
+                    }
+                    foreach(string file in files)File.Delete(file);
+                    Directory.Delete(folder,false);
+                    if(install)backups++;else downloads++;
+                }
+                catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or JsonException){skipped++;if(ex is IOException io&&IsSharingViolation(io))busy=true;}
+            }
+            return new(downloads,trimmed,backups,skipped){Busy=busy};
+        }
+    }
+    static bool OtherUpdateProcessRunning()
+    {
+        foreach(string name in new[]{"Startwerk","updater"})foreach(var process in Process.GetProcessesByName(name))using(process){if(process.Id!=Environment.ProcessId)return true;}
+        return false;
     }
 }

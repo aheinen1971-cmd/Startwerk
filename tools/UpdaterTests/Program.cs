@@ -34,14 +34,17 @@ var available=await Updates.Check(repo,transport:client,publicKey:key,currentVer
 Require(await Updates.Check(repo,transport:client,publicKey:key,currentVersion:new Version(2,0,0))==null,"same version is not offered");
 Require(await Updates.Check(repo,transport:client,publicKey:key,currentVersion:new Version(3,0,0))==null,"downgrade is not offered");
 string? stage=null;
+PreparedUpdate? preparedDownload=null;
 try
 {
-    var prepared=await Updates.Download(available!,_=>{},transport:client,publicKey:key);stage=prepared.Directory;
+    using var prepared=await Updates.Download(available!,_=>{},transport:client,publicKey:key);preparedDownload=prepared;stage=prepared.Directory;
     Require(File.ReadAllBytes(prepared.PayloadPath).AsSpan().SequenceEqual(exe),"streamed download validates size, hash and Windows header");
     byte[] damaged=(byte[])exe.Clone();damaged[300]^=1;using var badClient=new HttpClient(new FakeGitHub(envelope,damaged));
-    await Reject(async()=>{await Updates.Download(available!,_=>{},transport:badClient,publicKey:key);},"corrupt download rejected");
+    var damagedPayload=payload with{Version="2.0.1",Tag="v2.0.1"};
+    await Reject(async()=>{using var unused=await Updates.Download(new(Sign(damagedPayload),damagedPayload),_=>{},transport:badClient,publicKey:key);},"corrupt download rejected");
     using var shortClient=new HttpClient(new FakeGitHub(envelope,exe[..2048]));
-    await Reject(async()=>{await Updates.Download(available!,_=>{},transport:shortClient,publicKey:key);},"truncated download rejected");
+    var shortPayload=payload with{Version="2.0.2",Tag="v2.0.2"};
+    await Reject(async()=>{using var unused=await Updates.Download(new(Sign(shortPayload),shortPayload),_=>{},transport:shortClient,publicKey:key);},"truncated download rejected");
     using var redirect=new HttpClient(new FakeGitHub(envelope,exe,true));
     await Reject(async()=>{await Updates.Check(repo,transport:redirect,publicKey:key,currentVersion:new Version(1,0,0));},"HTTP and external redirect blocked");
     string self=Environment.ProcessPath!,helper=Path.Combine(stage,"updater.exe");
@@ -55,6 +58,7 @@ try
 }
 finally
 {
+    preparedDownload?.Dispose();
     if(stage!=null)
     {
         string full=Path.GetFullPath(stage),root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(Updates.CacheDirectory))+Path.DirectorySeparatorChar;

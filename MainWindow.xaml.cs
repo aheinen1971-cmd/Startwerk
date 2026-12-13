@@ -15,6 +15,8 @@ public partial class MainWindow : Window
     public bool InstallingUpdate {get;private set;}
     PreparedUpdate? pendingUpdate;
     bool checkingUpdates;
+    bool cleaningUpdates;
+    DateTime nextUpdateCleanup;
     readonly System.Windows.Threading.DispatcherTimer updateTimer=new(){Interval=TimeSpan.FromSeconds(30)};
     readonly System.Windows.Threading.DispatcherTimer websiteTimer=new(){Interval=TimeSpan.FromMinutes(1)};
     bool checkingWebsites;
@@ -44,8 +46,21 @@ public partial class MainWindow : Window
     }
     public void InstallPreparedUpdate(PreparedUpdate prepared)
     {
+        if(InstallingUpdate)return;
         if(busy||OwnedWindows.Cast<Window>().Any(w=>w is not UpdateWindow))throw new IOException("Bitte zuerst andere Aufgaben und Downloadfenster beenden.");
         Updates.BeginInstall(prepared);InstallingUpdate=true;updateTimer.Stop();Application.Current.Shutdown();
+    }
+    async Task CleanupUpdates()
+    {
+        if(cleaningUpdates||busy||InstallingUpdate||DateTime.UtcNow<nextUpdateCleanup)return;
+        cleaningUpdates=true;
+        try
+        {
+            var result=await Task.Run(Updates.CleanupCache);nextUpdateCleanup=DateTime.UtcNow+(result.Busy?TimeSpan.FromMinutes(5):TimeSpan.FromHours(6));
+            if(result.Changed)AddLog($"Update-Aufräumen: {result.RemovedDownloads} Downloadordner entfernt, {result.TrimmedInstallations} Installationen bereinigt, {result.RemovedBackups} abgelaufene Sicherungen entfernt.");
+        }
+        catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){nextUpdateCleanup=DateTime.UtcNow.AddMinutes(5);AddLog("Update-Aufräumen wird später erneut versucht: "+ex.Message);}
+        finally{cleaningUpdates=false;}
     }
     async Task CheckUpdatesOnStartup(bool force=false)
     {
@@ -58,7 +73,12 @@ public partial class MainWindow : Window
             if(available==null)return;
             UpdateButton.Content="Update "+available.Payload.Version;AddLog("Update "+available.Payload.Version+" verfügbar.");
             var latestSettings=Updates.LoadSettings();
-            if(latestSettings.AutoInstall&&string.Equals(latestSettings.Repository,available.Payload.Repository,StringComparison.OrdinalIgnoreCase)){pendingUpdate=await Updates.Download(available,AddLog);updateTimer.Start();if(CanAutoInstall())InstallPreparedUpdate(pendingUpdate);}
+            if(latestSettings.AutoInstall&&string.Equals(latestSettings.Repository,available.Payload.Repository,StringComparison.OrdinalIgnoreCase))
+            {
+                var prepared=await Updates.Download(available,AddLog);
+                pendingUpdate?.Dispose();pendingUpdate=prepared;
+                updateTimer.Start();if(CanAutoInstall())InstallPreparedUpdate(pendingUpdate);
+            }
         }
         catch(Exception ex){AddLog("Update-Kanal: "+ex.Message);}
         finally{checkingUpdates=false;}
@@ -79,9 +99,9 @@ public partial class MainWindow : Window
         AppVersion.Text="Version "+Updates.VersionText+"\n\nUSB-Sticks startklar.\nUpdates über GitHub.";
         ConfigureMode();UpdateBootInfo();
         updateTimer.Tick+=(_,_)=>{try{if(pendingUpdate!=null&&CanAutoInstall())InstallPreparedUpdate(pendingUpdate);}catch(Exception ex){updateTimer.Stop();AddLog("Update: "+ex.Message);}};
-        websiteTimer.Tick+=async(_,_)=>await CheckWebsites();
-        Loaded+=async(_,_)=>{await Refresh();if(!Environment.GetCommandLineArgs().Contains("--preview")){websiteTimer.Start();_=CheckWebsites();await CheckUpdatesOnStartup();}};
-        Closed+=(_,_)=>{updateTimer.Stop();websiteTimer.Stop();WebsiteMonitor.Cancel();assistantStop.Cancel();ReleasePreparedImage();};
+        websiteTimer.Tick+=async(_,_)=>{await CleanupUpdates();await CheckWebsites();};
+        Loaded+=async(_,_)=>{await Refresh();if(!Environment.GetCommandLineArgs().Contains("--preview")){await CleanupUpdates();websiteTimer.Start();_=CheckWebsites();await CheckUpdatesOnStartup();}};
+        Closed+=(_,_)=>{updateTimer.Stop();websiteTimer.Stop();pendingUpdate?.Dispose();WebsiteMonitor.Cancel();assistantStop.Cancel();ReleasePreparedImage();};
     }
     void AddLog(string text)=>Dispatcher.Invoke(()=>
     {

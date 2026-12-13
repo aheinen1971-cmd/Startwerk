@@ -19,6 +19,12 @@ jobs:
       - name: Validate update protocol
         shell: pwsh
         run: dotnet run --project tools/UpdaterTests/UpdaterTests.csproj -c Release
+      - name: Validate shared update downloads and safe cleanup
+        shell: pwsh
+        run: dotnet run --project tools/UpdateCacheTests/UpdateCacheTests.csproj -c Release
+      - name: Validate actual update replacement and restart
+        shell: pwsh
+        run: dotnet run --project tools/UpdateInstallTests/UpdateInstallTests.csproj -c Release
       - name: Validate ISO downloads
         shell: pwsh
         run: dotnet run --project tools/IsoDownloadTests/IsoDownloadTests.csproj -c Release

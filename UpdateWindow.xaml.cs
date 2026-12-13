@@ -41,7 +41,7 @@ public partial class UpdateWindow : Window
         if(working||available==null)return;
         try
         {
-            SetWorking(true);var prepared=await Updates.Download(available,AddLog);Status.Text="Update wird installiert …";
+            SetWorking(true);using var prepared=await Updates.Download(available,AddLog);Status.Text="Update wird installiert …";
             parent.InstallPreparedUpdate(prepared);
         }
         catch(Exception ex){AddLog(ex.Message);Status.Text="Update nicht installiert";}
