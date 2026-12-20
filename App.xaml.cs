@@ -26,7 +26,18 @@ public partial class App : Application
         if(e.Args.Length==2&&e.Args[0]=="--apply-update")
         {
             base.OnStartup(e);
-            try{await Task.Run(()=>Updates.Apply(e.Args[1]));Shutdown(0);}
+            try
+            {
+                await Task.Run(()=>Updates.ApplyUsingCache(e.Args[1],Updates.Cache,confirmRestore:version=>Dispatcher.Invoke(()=>
+                {
+                    if(MessageBox.Show($"Auf Startwerk {version} zurückgehen? Ältere Versionen können behobene Fehler enthalten. Die automatische Installation wird ausgeschaltet, bis du sie unter Updates wieder einschaltest.","Geprüfte Sicherung wiederherstellen",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return false;
+                    var settings=Updates.LoadSettings();
+                    settings.AutoInstall=false;
+                    Updates.SaveSettings(settings);
+                    return true;
+                })));
+                Shutdown(0);
+            }
             catch(Exception ex){MessageBox.Show(ex.Message,"Startwerk-Update fehlgeschlagen",MessageBoxButton.OK,MessageBoxImage.Error);Shutdown(1);}
             return;
         }
@@ -35,6 +46,15 @@ public partial class App : Application
             base.OnStartup(e);var messages=new List<string>();int exitCode=0;
             try
             {
+                var owner=new MainWindow();
+                new System.Windows.Interop.WindowInteropHelper(owner).EnsureHandle();
+                var updates=new UpdateWindow(owner);
+                updates.Measure(new Size(updates.MinWidth,updates.MinHeight));
+                updates.Arrange(new Rect(0,0,updates.MinWidth,updates.MinHeight));
+                if(updates.FindName("HistoryButton") is not System.Windows.Controls.Button history||!history.IsEnabled||
+                   updates.FindName("RestoreButton") is not System.Windows.Controls.Button restore||restore.Visibility!=Visibility.Collapsed)
+                    throw new IOException("Updatefenster nicht korrekt initialisiert.");
+                messages.Add("PASS: Update history available and restore hidden until verification.");
                 await Backend.TestEmbeddedUsb(messages.Add);
                 bool rejected=false;
                 try { await Backend.WriteUsb("",new Target("test","Invalid",-1,"invalid",1,"invalid"),false,true,messages.Add); }

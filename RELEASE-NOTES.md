@@ -1,11 +1,6 @@
-Startwerk 0.7.2
+Startwerk 0.7.3
 
-Hintergrundsuche und Updatefenster verwenden jetzt einen gemeinsamen Download. Das gilt auch bei mehreren gleichzeitig gestarteten Startwerk-Prozessen. Eine bereits geladene EXE wird vor der Wiederverwendung erneut mit den signierten Updateangaben verglichen. Jede Installation erhält weiterhin einen eigenen Arbeitsordner.
-
-Unvollständige Update-Dateien werden nach Fehlern oder Abbruch aufgeräumt. Nach einem Programmabbruch werden zurückgebliebene neue Teil-Dateien beim nächsten Start entfernt. Eine regelmäßige Bereinigung läuft alle sechs Stunden und versucht belegte Dateien nach fünf Minuten erneut. Alte unmarkierte Downloadreste werden frühestens nach einem Tag entfernt; fertige unbenutzte Downloads nach sieben Tagen.
-
-Nach erfolgreicher Installation werden überflüssige Update-Dateien entfernt. Die vorherige EXE bleibt 30 Tage als Sicherung erhalten. Sicherungen nach fehlgeschlagenen Installationen, aktive Downloads, noch verwendete Dateien, unbekannte Inhalte und umgeleitete Ordner sind geschützt.
-
-Zusätzlich wurden die enthaltene .NET-Laufzeit und die Kryptografie-Hilfsbibliothek auf den korrigierten Stand 10.0.16 gesetzt.
-
-Geprüft: gleichzeitige Aufrufe innerhalb eines Prozesses und zwischen getrennten Prozessen, Wiederverwendung und Manipulationserkennung, Abbruch, Übertragungsfehler, sichere Bereinigung, Sicherungsfristen und drei echte Dateiaustausch-/Neustart-Durchläufe mit isolierten Testprogrammen. Die Prüfungen sind auch im GitHub-Veröffentlichungsablauf hinterlegt.
+- Nach einem erfolgreichen Update zeigt Startwerk beim Neustart die neue Versionsnummer an.
+- Unter „Updates → Verlauf“ findest du die Installationen und Sicherungen der letzten 30 Tage. Vor der Rückkehr zur Vorgängerversion prüft Startwerk die Sicherung online anhand der signierten GitHub-Veröffentlichung. Abweichende lokale Builds werden abgelehnt. Nach bestätigter Rückkehr ist die automatische Installation ausgeschaltet, bis du sie wieder aktivierst.
+- Unterbrochene Windows- und Linux-ISO-Downloads lassen sich innerhalb von sieben Tagen fortsetzen. Wähle dieselbe ISO und denselben Speicherort. Dafür sind eine Anbieter-Prüfsumme und ein Server mit Unterstützung für Teilanfragen erforderlich. Startwerk prüft anschließend die gesamte Datei.
+- Bei typischen USB- und Downloadfehlern zeigt Startwerk konkrete Schritte zur Behebung an.

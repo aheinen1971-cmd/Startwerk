@@ -17,7 +17,7 @@ public sealed record PreparedUpdate(AvailableUpdate Update, string Directory, st
     internal IDisposable? Lease { get; init; }
     public void Dispose() => Lease?.Dispose();
 }
-public sealed record InstallRequest(SignedUpdate Envelope, string Repository, string Target, string OldSha256, int ParentId, long ParentStartTicks);
+public sealed record InstallRequest(SignedUpdate Envelope, string Repository, string Target, string OldSha256, int ParentId, long ParentStartTicks,bool Restore=false);
 public sealed class UpdateSettings
 {
     public string Repository { get; set; } = "aheinen1971-cmd/Startwerk";
@@ -144,6 +144,77 @@ public static class Updates
             log("Update heruntergeladen; Signatur, Größe und SHA-256 geprüft.");
         },token);
     }
+    internal sealed record Entry(string Folder,DateTime Date,string Version,string Previous,bool Available,bool Current,bool Restored)
+    {
+        public override string ToString()=>$"{Date:g}   ·   {(Restored?"Zurück zu":"Update auf")} {Version}   ·   "+(Available?"Sicherung "+Previous:"Keine nutzbare Sicherung");
+    }
+
+    internal static List<Entry> History(UpdateCache cache,string target,string repository,string? key=null,bool notice=false)
+    {
+        using var catalog=cache.OpenCatalog();
+        var rows=new List<Entry>();
+        string? actual=null;
+        foreach(string folder in Directory.GetDirectories(cache.Root))
+        {
+            try
+            {
+                string result=Path.Combine(folder,"result.txt"),info=Path.Combine(folder,"install.json"),backup=Path.Combine(folder,"previous.exe");
+                if(!File.Exists(result))continue;
+                cache.ValidateStage(folder);
+                RejectRedirected(info);RejectRedirected(result);
+                if(new FileInfo(info).Length>150000||new FileInfo(result).Length>128)continue;
+                var request=JsonSerializer.Deserialize<InstallRequest>(File.ReadAllText(info),Json);
+                if(request?.Envelope==null||!string.Equals(request.Target,target,StringComparison.OrdinalIgnoreCase))continue;
+                var payload=Verify(request.Envelope,repository,key);
+                if(File.ReadAllText(result)!="Update auf "+payload.Version+" installiert.")continue;
+                if(notice&&(DateTime.UtcNow-File.GetLastWriteTimeUtc(result)>TimeSpan.FromHours(24)))continue;
+                string old="?";bool valid=false;
+                if(!notice)try
+                {
+                    RejectRedirected(backup);
+                    if(new FileInfo(backup).Length is >0 and <=536870912 && Hash(backup)==request.OldSha256)
+                    {
+                        var v=FileVersionInfo.GetVersionInfo(backup);
+                        old=$"{v.FileMajorPart}.{v.FileMinorPart}.{v.FileBuildPart}";
+                        valid=true;
+                    }
+                }
+                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){}
+                actual??=Hash(target);
+                rows.Add(new(folder,File.GetLastWriteTime(result),payload.Version,old,valid,actual.Equals(payload.Sha256,StringComparison.OrdinalIgnoreCase),request.Restore));
+            }
+            catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException or CryptographicException or ArgumentException){}
+        }
+        return rows.OrderByDescending(row=>row.Date).ToList();
+    }
+
+    internal static string? Notice(UpdateCache cache,string target,string repository,string? key=null)
+    {
+        var entry=History(cache,target,repository,key,true).FirstOrDefault();
+        if(entry is not {Current:true}||File.Exists(Path.Combine(entry.Folder,"seen.txt")))return null;
+        try{using var file=new FileStream(Path.Combine(entry.Folder,"seen.txt"),FileMode.CreateNew,FileAccess.Write,FileShare.None);}
+        catch(IOException){return null;}
+        return "Startwerk "+entry.Version+(entry.Restored?" wurde wiederhergestellt.":" wurde erfolgreich installiert.");
+    }
+
+    internal static async Task<string> PrepareRestore(Entry entry,string repo,UpdateCache cache,HttpClient? transport=null,string? key=null)
+    {
+        using var process=Process.GetCurrentProcess();
+        string self=Environment.ProcessPath!;
+        using var catalog=cache.OpenCatalog();
+        var latest=History(cache,self,repo,key).FirstOrDefault();
+        if(latest!=entry||!entry.Current||!entry.Available||Normalize(Version.Parse(entry.Previous))>=CurrentVersion)
+            throw new IOException("Keine passende Vorgängerversion für diese Programmdatei.");
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var owned=transport==null?CreateClient():null;
+        using var response=await Fetch(transport??owned!,new Uri($"https://github.com/{repo}/releases/download/v{entry.Previous}/update.json"),timeout.Token);
+        var signed=JsonSerializer.Deserialize<SignedUpdate>(await Limited(response,98304,timeout.Token),Json)??throw new IOException("Signatur fehlt.");
+        var payload=Verify(signed,repo,key);
+        if(payload.Version!=entry.Previous)throw new IOException("Die signierte Version passt nicht zur Sicherung.");
+        using var prepared=new PreparedUpdate(new(signed,payload),entry.Folder,Path.Combine(entry.Folder,"previous.exe"));
+        return PrepareInstallation(prepared,self,process.Id,process.StartTime.ToUniversalTime().Ticks,cache,key,true);
+    }
+
     public static void BeginInstall(PreparedUpdate prepared)
     {
         var payload=Verify(prepared.Update.Envelope,prepared.Update.Payload.Repository);
@@ -152,16 +223,20 @@ public static class Updates
         if(Path.GetFileNameWithoutExtension(self).Equals("dotnet",StringComparison.OrdinalIgnoreCase))throw new IOException("Automatische Installation ist nur in der veröffentlichten EXE verfügbar.");
         using var process=Process.GetCurrentProcess();
         string request=PrepareInstallation(prepared,self,process.Id,process.StartTime.ToUniversalTime().Ticks,Cache);
+        LaunchInstaller(request);
+    }
+    internal static void LaunchInstaller(string request)
+    {
         string helper=Path.Combine(Path.GetDirectoryName(request)!,"updater.exe");
         var psi=new ProcessStartInfo(helper){UseShellExecute=false,CreateNoWindow=true};psi.ArgumentList.Add("--apply-update");psi.ArgumentList.Add(request);
         using var helperProcess=Process.Start(psi)??throw new IOException("Update-Hilfsprozess konnte nicht gestartet werden.");
     }
-    internal static string PrepareInstallation(PreparedUpdate prepared,string self,int parentId,long parentTicks,UpdateCache cache,string? publicKey=null)
+    internal static string PrepareInstallation(PreparedUpdate prepared,string self,int parentId,long parentTicks,UpdateCache cache,string? publicKey=null,bool restore=false)
     {
         var payload=Verify(prepared.Update.Envelope,prepared.Update.Payload.Repository,publicKey);
         if(payload!=prepared.Update.Payload)throw new IOException("Update-Angaben wurden verändert.");
         RejectRedirected(self);cache.ValidateStage(prepared.Directory);
-        if(Path.GetFullPath(prepared.PayloadPath)!=Path.Combine(Path.GetFullPath(prepared.Directory),"payload.exe"))throw new IOException("Ungültiger Update-Dateipfad.");
+        if(Path.GetFullPath(prepared.PayloadPath)!=Path.Combine(Path.GetFullPath(prepared.Directory),restore?"previous.exe":"payload.exe"))throw new IOException("Ungültiger Update-Dateipfad.");
         using var catalog=cache.OpenCatalog();
         string folder=cache.CreateInstallStage();
         // Installation uses its own stage: two copies of Startwerk can share one download.
@@ -173,12 +248,12 @@ public static class Updates
         }
         File.Copy(self,Path.Combine(folder,"updater.exe"),false);
         string request=Path.Combine(folder,"install.json");
-        cache.WriteText(folder,"install.json",JsonSerializer.Serialize(new InstallRequest(prepared.Update.Envelope,prepared.Update.Payload.Repository,Path.GetFullPath(self),Hash(self),parentId,parentTicks),Json));
+        cache.WriteText(folder,"install.json",JsonSerializer.Serialize(new InstallRequest(prepared.Update.Envelope,prepared.Update.Payload.Repository,Path.GetFullPath(self),Hash(self),parentId,parentTicks,restore),Json));
         return request;
     }
     public static void Apply(string requestPath,string? verificationKey=null)
         => ApplyUsingCache(requestPath,Cache,verificationKey);
-    internal static void ApplyUsingCache(string requestPath,UpdateCache cache,string? verificationKey=null)
+    internal static void ApplyUsingCache(string requestPath,UpdateCache cache,string? verificationKey=null,Func<string,bool>? confirmRestore=null)
     {
         using var catalog=cache.OpenCatalog();
         string folder=Path.GetDirectoryName(Path.GetFullPath(requestPath))!;cache.ValidateStage(folder);
@@ -187,7 +262,8 @@ public static class Updates
         if(self!=Path.Combine(folder,"updater.exe") || Path.GetFullPath(requestPath)!=Path.Combine(folder,"install.json"))throw new IOException("Ungültiger Update-Arbeitsordner.");
         var request=JsonSerializer.Deserialize<InstallRequest>(File.ReadAllText(requestPath),Json)??throw new IOException("Update-Auftrag fehlt.");
         var payload=Verify(request.Envelope,request.Repository,verificationKey);
-        if(Normalize(Version.Parse(payload.Version))<=CurrentVersion)throw new IOException("Veraltetes Update wurde gesperrt.");
+        var desired=Normalize(Version.Parse(payload.Version));
+        if(request.Restore?desired>=CurrentVersion||confirmRestore==null:desired<=CurrentVersion)throw new IOException("Veraltetes Update wurde gesperrt.");
         string target=Path.GetFullPath(request.Target);RejectRedirected(target);
         if(!Hash(self).Equals(request.OldSha256,StringComparison.OrdinalIgnoreCase)||!Hash(target).Equals(request.OldSha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Die bisherige Programmdatei hat sich geändert.");
         try
@@ -208,8 +284,14 @@ public static class Updates
                 input.Position=0;using var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None);input.CopyTo(output);output.Flush(true);
             }
             if(!Hash(target).Equals(request.OldSha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Programmdatei wurde während des Updates verändert.");
+            if(request.Restore&&!confirmRestore!(payload.Version))
+            {
+                Process.Start(new ProcessStartInfo(target){UseShellExecute=true})?.Dispose();
+                return;
+            }
+            if(request.Restore&&(Hash(target)!=request.OldSha256||!Hash(temporary).Equals(payload.Sha256,StringComparison.OrdinalIgnoreCase)))throw new IOException("Die Programmdateien wurden verändert.");
             File.Copy(target,backup,false);File.Replace(temporary,target,null);replaced=true;
-            Process.Start(new ProcessStartInfo(target){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(target)!})?.Dispose();
+            using var started=Process.Start(new ProcessStartInfo(target){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(target)!})??throw new IOException("Startwerk konnte nicht neu gestartet werden.");
             cache.WriteText(folder,"result.txt","Update auf "+payload.Version+" installiert.");
         }
         catch
@@ -237,10 +319,11 @@ public sealed record UpdateCleanupResult(int RemovedDownloads,int TrimmedInstall
 
 internal sealed class UpdateCache(string root,Func<bool>? legacyProcessActive=null)
 {
+    internal string Root=>root;
     readonly string root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
     readonly Func<bool> legacyActive=legacyProcessActive??OtherUpdateProcessRunning;
     static readonly HashSet<string> KnownFiles=new(StringComparer.OrdinalIgnoreCase)
-    {"payload.exe","payload.partial","stage.json","stage.json.tmp","ready.json","ready.json.tmp","download.lock","use.lock","updater.exe","install.json","install.json.tmp","previous.exe","result.txt","result.txt.tmp"};
+    {"payload.exe","payload.partial","stage.json","stage.json.tmp","ready.json","ready.json.tmp","download.lock","use.lock","updater.exe","install.json","install.json.tmp","previous.exe","result.txt","result.txt.tmp","seen.txt"};
     sealed record StageInfo(string Kind);
     static bool IsSharingViolation(IOException ex) => (ex.HResult&0xffff) is 32 or 33;
     void EnsureRoot(){Updates.RejectRedirected(root);Directory.CreateDirectory(root);Updates.RejectRedirected(root);}

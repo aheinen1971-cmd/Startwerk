@@ -48,5 +48,40 @@ for(int iteration=1;iteration<=3;iteration++)
     Check(File.ReadAllText(Path.Combine(stage,"result.txt"))=="Update auf 2.0.0 installiert.","run "+iteration+": real Apply completes successfully with the new independent install stage");
     await Wait(()=>{cache.Cleanup(DateTimeOffset.UtcNow);return !File.Exists(Path.Combine(stage,"payload.exe"))&&!File.Exists(Path.Combine(stage,"updater.exe"));});
     Check(File.Exists(Path.Combine(stage,"previous.exe"))&&Updates.Hash(target)==newHash,"run "+iteration+": post-restart cleanup removes temporary installer files and retains recovery backup");
+    string key=rsa.ExportSubjectPublicKeyInfoPem(),repository=payload.Repository;
+    var row=Updates.History(cache,target,repository,key).Single();
+    Check(row.Available&&row.Current&&row.Previous=="1.0.0"&&row.Version=="2.0.0","history matches current executable and backup");
+    Check(Updates.History(cache,old,repository,key).Count==0,"separate installation excluded");
+    Check(Updates.Notice(cache,target,repository,key)?.Contains("2.0.0")==true&&Updates.Notice(cache,target,repository,key)==null,"success notice shown exactly once");
+    var previous=payload with{Version="1.0.0",Tag="v1.0.0",Sha256=oldHash,Size=new FileInfo(old).Length};
+    var data=JsonSerializer.SerializeToUtf8Bytes(previous);
+    var signed=new SignedUpdate(Convert.ToBase64String(data),Convert.ToBase64String(rsa.SignData(data,HashAlgorithmName.SHA256,RSASignaturePadding.Pss)));
+    string manifest=Path.Combine(home,"restore.json");
+    File.WriteAllText(manifest,JsonSerializer.Serialize(signed with{Signature="AAAA"}));
+    psi.ArgumentList.Add("--restore");
+    async Task<int> Restore()
+    {
+        using var child=Process.Start(psi)!;
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await child.WaitForExitAsync(stop.Token);
+        if(child.ExitCode is not (0 or 12))throw new Exception(await child.StandardError.ReadToEndAsync());
+        return child.ExitCode;
+    }
+    Check(await Restore()==12&&Updates.Hash(target)==newHash,"invalid prior release signature blocked");
+    File.WriteAllText(manifest,JsonSerializer.Serialize(signed));
+    string backup=Path.Combine(stage,"previous.exe");
+    File.AppendAllText(backup,"test");
+    Check(await Restore()==12&&Updates.Hash(target)==newHash,"modified backup blocked");
+    File.Copy(old,backup,true);
+    Check(await Restore()==0,"restore helper launched");
+    await Wait(()=>File.Exists(Path.Combine(home,"declined")));
+    Check(Updates.Hash(target)==newHash,"declined restore keeps current program");
+    File.WriteAllText(Path.Combine(home,"allow"),"");
+    Check(await Restore()==0,"confirmed restore started");
+    await Wait(()=>File.Exists(Path.Combine(home,"restored"))&&Updates.History(cache,target,repository,key).Count==2);
+    Check(Updates.Hash(target)==oldHash&&File.ReadAllText(Path.Combine(home,"restored"))=="1.0.0","original EXE restored and restarted");
+    Check(Updates.History(cache,target,repository,key).First() is {Restored:true,Available:true,Current:true,Previous:"2.0.0"},"restore history and safety backup retained");
+    cache.Cleanup(DateTimeOffset.UtcNow.AddDays(31));
+    Check(!File.Exists(backup),"acknowledged backup expires after 30 days");
 }
 Console.WriteLine($"{passed} real-process installation/restart checks passed. User applications and user update cache were not touched. Fixtures: {root}");

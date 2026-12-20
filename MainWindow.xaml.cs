@@ -39,6 +39,12 @@ public partial class MainWindow : Window
         finally{checkingWebsites=false;}
     }
     void OpenUpdates(object sender,RoutedEventArgs e){if(!busy)new UpdateWindow(this).ShowDialog();}
+    internal void Restore(string request)
+    {
+        if(busy||InstallingUpdate||checkingUpdates)throw new IOException("Bitte zuerst laufende Aufgaben und Updateprüfungen beenden.");
+        Updates.LaunchInstaller(request);
+        InstallingUpdate=true;updateTimer.Stop();Application.Current.Shutdown();
+    }
     bool UpdateIdle => !busy && !InstallingUpdate && OwnedWindows.Count==0 && string.IsNullOrWhiteSpace(ImagePath.Text);
     bool CanAutoInstall()
     {
@@ -100,7 +106,17 @@ public partial class MainWindow : Window
         ConfigureMode();UpdateBootInfo();
         updateTimer.Tick+=(_,_)=>{try{if(pendingUpdate!=null&&CanAutoInstall())InstallPreparedUpdate(pendingUpdate);}catch(Exception ex){updateTimer.Stop();AddLog("Update: "+ex.Message);}};
         websiteTimer.Tick+=async(_,_)=>{await CleanupUpdates();await CheckWebsites();};
-        Loaded+=async(_,_)=>{await Refresh();if(!Environment.GetCommandLineArgs().Contains("--preview")){await CleanupUpdates();websiteTimer.Start();_=CheckWebsites();await CheckUpdatesOnStartup();}};
+        Loaded+=async(_,_)=>{
+            await Refresh();
+            if(Environment.GetCommandLineArgs().Contains("--preview"))return;
+            try
+            {
+                var notice=await Task.Run(()=>Updates.Notice(Updates.Cache,Environment.ProcessPath!,Updates.LoadSettings().Repository));
+                if(notice!=null){AddLog(notice);AppVersion.Text=notice;AppVersion.TextWrapping=TextWrapping.Wrap;}
+            }
+            catch(Exception ex){AddLog("Update-Verlauf: "+ex.Message);}
+            await CleanupUpdates();websiteTimer.Start();_=CheckWebsites();await CheckUpdatesOnStartup();
+        };
         Closed+=(_,_)=>{updateTimer.Stop();websiteTimer.Stop();pendingUpdate?.Dispose();WebsiteMonitor.Cancel();assistantStop.Cancel();ReleasePreparedImage();};
     }
     void AddLog(string text)=>Dispatcher.Invoke(()=>
@@ -201,7 +217,7 @@ public partial class MainWindow : Window
         if(busy)return;
         Settings.IsEnabled=false;Navigation.IsEnabled=false;StartButton.IsEnabled=false;
         try{Targets.ItemsSource=null;var targets=await Task.Run(Backend.ListUsb);Targets.ItemsSource=targets;Status.Text=targets.Count==0?"Kein geeigneter USB-Stick gefunden":"Bitte Ziel auswählen";}
-        catch(Exception ex){AddLog(ex.Message);Status.Text="USB-Erkennung fehlgeschlagen";}
+        catch(Exception ex){AddLog(ErrorHelp.Describe(ex));Status.Text="USB-Erkennung fehlgeschlagen";}
         finally{Settings.IsEnabled=true;Navigation.IsEnabled=true;StartButton.IsEnabled=true;}
     }
     void SetBusy(bool value)
@@ -225,7 +241,7 @@ public partial class MainWindow : Window
             plan=UsbPlan.Create(image,win?SelectedBoot:"Image",Windows11Compatibility.IsChecked==true);
             if(image.Bytes>target.Size)throw new IOException("Das Abbild ist größer als der ausgewählte USB-Datenträger.");
         }
-        catch(Exception ex){Status.Text="USB-Auftrag nicht gestartet";MessageBox.Show(this,ex.Message,"USB-Auftrag nicht gestartet");return;}
+        catch(Exception ex){Status.Text="USB-Auftrag nicht gestartet";MessageBox.Show(this,ErrorHelp.Describe(ex),"USB-Auftrag nicht gestartet");return;}
         finally{SetBusy(false);Progress.IsIndeterminate=false;}
         if(!ConfirmUsb(target,plan.Summary(target,verify),"Löschen und schreiben"))return;
         SetBusy(true);
@@ -257,7 +273,7 @@ public partial class MainWindow : Window
             AddLog("Stickpass verfügbar. Dort stehen Prüfergebnisse und Möglichkeiten zum Starttest.");
             MessageBox.Show(this,"Der USB-Stick wurde erfolgreich erstellt. Der Stickpass ist in der Seitenleiste verfügbar.","Startwerk");
         }
-        catch(Exception ex){Status.Text="Fehlgeschlagen";AddLog("FEHLER: "+ex.Message);MessageBox.Show(this,ex.Message+"\n\nNach einem Schreibfehler kann der USB-Stick unvollständig sein.","USB-Vorgang fehlgeschlagen",MessageBoxButton.OK,MessageBoxImage.Error);}
+        catch(Exception ex){Status.Text="Fehlgeschlagen";AddLog("FEHLER: "+ErrorHelp.Describe(ex));MessageBox.Show(this,ErrorHelp.Describe(ex)+"\n\nNach einem Schreibfehler kann der USB-Stick unvollständig sein.","USB-Vorgang fehlgeschlagen",MessageBoxButton.OK,MessageBoxImage.Error);}
         finally{SetBusy(false);}
     }
 

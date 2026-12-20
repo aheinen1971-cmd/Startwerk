@@ -70,6 +70,51 @@ try
     using var cancel=new CancellationTokenSource();cancel.Cancel();
     await Reject(()=>IsoDownloads.Download(source,destination,_=>{},_=>{},cancel.Token,good),"canceled download exits without replacing destination");
     Check(Directory.GetFiles(folder,"*.partial").Length==0,"partial downloads removed");
+    string saved=destination+".startwerk."+hash+".partial";
+    using var broken=new HttpClient(new Fixture(_=>new(HttpStatusCode.OK){Content=new StreamContent(new Broken(iso))}));
+    async Task Break()
+    {
+        await Reject(()=>IsoDownloads.Download(source,destination,_=>{},_=>{},transport:broken),"interruption reported");
+        Check(new FileInfo(saved).Length==32768&&File.ReadAllBytes(destination).SequenceEqual(previous),"prefix retained and original intact");
+    }
+    HttpClient Partial(int start)=>new(new Fixture(request=>{
+        Check(request.Headers.Range?.Ranges.Single().From==32768,"range starts after saved prefix");
+        var content=new ByteArrayContent(iso[start..]);
+        content.Headers.ContentRange=new(start,iso.Length-1,iso.Length);
+        return new(HttpStatusCode.PartialContent){Content=content};
+    }));
+    await Break();
+    using var wrong=Partial(32767);
+    await Reject(()=>IsoDownloads.Download(source,destination,_=>{},_=>{},transport:wrong),"incorrect range rejected");
+    using var rest=Partial(32768);
+    Check((await IsoDownloads.Download(source,destination,_=>{},_=>{},transport:rest)).PublisherHashVerified&&!File.Exists(saved),"resumed ISO verified in full");
+    await Break();
+    File.WriteAllBytes(saved,bad[..32768]);
+    await Reject(()=>IsoDownloads.Download(source,destination,_=>{},_=>{},transport:rest),"tampered prefix rejected");
+    Check(!File.Exists(saved)&&File.ReadAllBytes(destination).SequenceEqual(previous),"bad partial discarded with destination intact");
+    await Break();
+    Check((await IsoDownloads.Download(source,destination,_=>{},_=>{},transport:good)).PublisherHashVerified&&!File.Exists(saved),"ignored range restarts cleanly");
+    await Break();
+    using var refused=new HttpClient(new Fixture(r=>r.Headers.Range!=null?new(HttpStatusCode.RequestedRangeNotSatisfiable):new(HttpStatusCode.OK){Content=new ByteArrayContent(iso)}));
+    Check((await IsoDownloads.Download(source,destination,_=>{},_=>{},transport:refused)).PublisherHashVerified&&!File.Exists(saved),"416 retries full download");
+    await Break();
+    File.SetLastWriteTimeUtc(saved,DateTime.UtcNow.AddDays(-8));
+    using var fresh=new HttpClient(new Fixture(r=>{Check(r.Headers.Range==null,"expired prefix discarded");return new(HttpStatusCode.OK){Content=new ByteArrayContent(iso)};}));
+    await IsoDownloads.Download(source,destination,_=>{},_=>{},transport:fresh);
+    await Break();
+    using var stop=new CancellationTokenSource();
+    await Reject(()=>IsoDownloads.Download(source,destination,_=>{},_=>stop.Cancel(),stop.Token,rest),"explicit cancellation terminates resume");
+    Check(!File.Exists(saved)&&!Directory.GetFiles(folder,"*.partial").Any(),"explicit cancellation clears partial data");
+    Check(ErrorHelp.Describe(new IOException("Laufwerk gesperrt")).Contains("Explorer"),"lock advice");
+    Check(ErrorHelp.Describe(new IOException("Datenpruefung fehlgeschlagen")).Contains("USB-Anschluss"),"port advice");
+    Check(ErrorHelp.Describe(new IOException("Zu wenig temporaerer Speicher")).Contains("Systemlaufwerk"),"temporary space advice");
+    Check(ErrorHelp.Describe(new IOException("unbekannt"))=="unbekannt","unknown error preserved");
+    var windows=MicrosoftWizard.Source(windowsData,"Deutsch");
+    await Reject(()=>IsoDownloads.Download(windows,destination,_=>{},_=>{},transport:broken),"Windows transfer interrupted");
+    var renewed=windows with{Url=new Uri(windows.Url.GetLeftPart(UriPartial.Path)+"?newtoken=example")};
+    Check((await IsoDownloads.Download(renewed,destination,_=>{},_=>{},transport:rest)).PublisherHashVerified,"fresh Microsoft link resumes matching ISO");
+    await Reject(()=>IsoDownloads.Download(windows with{Sha256=null},destination,_=>{},_=>{},transport:broken),"unverified Microsoft transfer interrupted");
+    Check(!File.Exists(saved)&&!Directory.GetFiles(folder,"*.partial").Any(),"manual link without publisher digest leaves no reusable prefix");
     using var catalog=new HttpClient(new Fixture(request=>new(HttpStatusCode.OK){Content=new StringContent(request.RequestUri!.AbsolutePath switch{"/"=>"<a href='26.04/'>Ubuntu LTS</a>","/26.04/"=>"<a href='ubuntu-26.04.1-desktop-amd64.iso'>ISO</a>",_=>hash+" *ubuntu-26.04.1-desktop-amd64.iso"})}));
     Check((await IsoDownloads.LatestLinux("Ubuntu",transport:catalog)).Version=="26.04.1","release discovery joins official directory and checksum");
     using var mintCatalog=new HttpClient(new Fixture(request=>new(HttpStatusCode.OK){Content=new StringContent(request.RequestUri!.AbsolutePath switch{"/download.php"=>"Cinnamon Edition <a href='edition.php?id=326'>Download</a>","/edition.php"=>"https://pub.linuxmint.io/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso",_=>hash+" *linuxmint-22.3-cinnamon-64bit.iso"})}));
@@ -88,6 +133,11 @@ finally
     if(full.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)&&Path.GetFileName(full).StartsWith("Startwerk-iso-tests-",StringComparison.Ordinal))Directory.Delete(full,true);
 }
 Console.WriteLine(checks+" ISO download checks passed. No real ISO or USB device was downloaded/written.");
+sealed class Broken(byte[] bytes):MemoryStream(bytes)
+{
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken token=default)
+        =>Position==0?base.ReadAsync(buffer[..32768],token):throw new IOException("Simulated network loss");
+}
 sealed class Fixture(Func<HttpRequestMessage,HttpResponseMessage> response):HttpMessageHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)=>Task.FromResult(response(request));

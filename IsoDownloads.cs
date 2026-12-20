@@ -8,6 +8,29 @@ using System.Text.RegularExpressions;
 namespace Startwerk;
 public sealed record IsoSource(string Provider,string Title,string Version,Uri Url,string FileName,string? Sha256,long? Size);
 public sealed record IsoDownloadResult(string Path,string Sha256,bool PublisherHashVerified,string Provider);
+internal static class ErrorHelp
+{
+    internal static string Describe(Exception error)
+    {
+        string message=error.Message;
+        string text=message.ToLowerInvariant();
+        bool Has(params string[] terms)=>terms.Any(t=>text.Contains(t,StringComparison.Ordinal));
+        string? hint=(error.HResult&65535) switch
+        {
+            32 or 33=>"Schließe Explorer-Fenster und Programme, die das Laufwerk oder die Datei verwenden. Versuche es danach erneut.",
+            112=>"Gib Speicherplatz auf dem Ziellaufwerk frei.",
+            _ when Has("gesperrt","verwendet","belegt","in use","sharing violation","sperren","zugriff verweigert","access denied")=>"Schließe alle Explorer-Fenster und Programme mit Zugriff auf den Stick. Prüfe anschließend den Schreibschutz.",
+            _ when Has("temporaerer","temporärer")=>"Gib Platz auf dem Windows-Systemlaufwerk für die Vorbereitung der ISO frei.",
+            _ when Has("zu wenig platz","passt nicht","zu klein")=>"Prüfe die Größe des Abbilds und wähle einen ausreichend großen Stick.",
+            _ when Has("freier speicher")=>"Gib Speicherplatz frei oder speichere die ISO auf einem anderen Laufwerk.",
+            _ when Has("datenpruefung","e/a-","i/o error","nicht bereit","entfernt","getrennt","geaendert","device not connected")=>"Schließe den Stick direkt an einen anderen USB-Anschluss an. Prüfe die Laufwerksauswahl vor dem nächsten Versuch.",
+            _ when Has("sha-256","prüfsumme")=>"Verwende die Datei nicht. Rufe die Version erneut über die offizielle Quelle ab.",
+            _ when error is HttpRequestException=>"Prüfe die Internetverbindung und fordere bei abgelaufenem Link einen neuen Link beim Anbieter an.",
+            _=>null
+        };
+        return hint==null?message:message+"\n\n"+hint;
+    }
+}
 public static class IsoDownloads
 {
     public const string MicrosoftPage="https://www.microsoft.com/de-de/software-download/windows11";
@@ -41,12 +64,14 @@ public static class IsoDownloads
         var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){Timeout=Timeout.InfiniteTimeSpan};
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Startwerk/"+Updates.VersionText);return client;
     }
-    static async Task<HttpResponseMessage> Fetch(HttpClient client,string provider,Uri uri,CancellationToken token)
+    static async Task<HttpResponseMessage> Fetch(HttpClient client,string provider,Uri uri,CancellationToken token,long offset=0)
     {
         for(int i=0;i<6;i++)
         {
             if(!TrustedUri(provider,uri))throw new IOException("Die ISO-Quelle oder Weiterleitung gehört nicht zum gewählten Anbieter.");
-            var response=await client.GetAsync(uri,HttpCompletionOption.ResponseHeadersRead,token);
+            using var request=new HttpRequestMessage(HttpMethod.Get,uri);
+            if(offset>0)request.Headers.Range=new(offset,null);
+            var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token);
             if((int)response.StatusCode is 301 or 302 or 303 or 307 or 308)
             {
                 var next=response.Headers.Location;response.Dispose();if(next==null)throw new IOException("Leere Download-Weiterleitung.");uri=new Uri(uri,next);continue;
@@ -150,30 +175,71 @@ public static class IsoDownloads
     public static async Task<IsoDownloadResult> Download(IsoSource source,string destination,Action<string> log,Action<double> progress,CancellationToken token=default,HttpClient? transport=null)
     {
         if(!TrustedUri(source.Provider,source.Url)||!source.Url.AbsolutePath.EndsWith(".iso",StringComparison.OrdinalIgnoreCase))throw new IOException("Nicht unterstützte ISO-Quelle.");
-        if(source.Provider!="Windows"&&(source.Sha256==null||!Regex.IsMatch(source.Sha256,@"^[a-fA-F0-9]{64}$")))throw new IOException("Offizielle Linux-Prüfsumme fehlt.");
+        if((source.Provider!="Windows"||source.Sha256!=null)&&(source.Sha256==null||!Regex.IsMatch(source.Sha256,@"^[a-fA-F0-9]{64}$")))throw new IOException("Offizielle SHA-256-Prüfsumme fehlt oder ist ungültig.");
         if(source.Size is <=0 or >MaximumSize)throw new IOException("Ungültige ISO-Größe.");
         destination=Path.GetFullPath(destination);
         if(!Path.GetExtension(destination).Equals(".iso",StringComparison.OrdinalIgnoreCase))throw new IOException("Bitte als ISO-Datei speichern.");
         for(string? item=Path.GetDirectoryName(destination);item!=null;item=Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(item)))if(Directory.Exists(item)&&(File.GetAttributes(item)&FileAttributes.ReparsePoint)!=0)throw new IOException("Umgeleitete Download-Zielordner werden nicht unterstützt.");
+        token.ThrowIfCancellationRequested();
+        // Bind saved bytes to the publisher digest, never to an expiring URL.
+        string prefix=destination+".startwerk.";
+        string saved=prefix+(source.Sha256??"none").ToUpperInvariant()+".partial";
+        using var guard=new FileStream(prefix+"lock",FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose);
+        foreach(string file in Directory.EnumerateFiles(Path.GetDirectoryName(destination)!,"*.partial"))
+        {
+            if(!file.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)||!Regex.IsMatch(file[prefix.Length..],@"^[A-F0-9]{64}\.partial$"))continue;
+            Updates.RejectRedirected(file);
+            if(File.GetLastWriteTimeUtc(file)<DateTime.UtcNow.AddDays(-7))File.Delete(file);
+        }
+        long offset=source.Sha256!=null&&File.Exists(saved)?new FileInfo(saved).Length:0;
+        if(source.Sha256!=null&&(offset>=MaximumSize||offset>=source.Size)){File.Delete(saved);offset=0;}
+        bool interrupted=false;
         string temporary=destination+"."+Guid.NewGuid().ToString("N")+".partial";
         try
         {
             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromHours(8));
             using var owned=transport==null?CreateClient():null;var client=transport??owned!;
-            using var response=await Fetch(client,source.Provider,source.Url,deadline.Token);response.EnsureSuccessStatusCode();
+            using var first=await Fetch(client,source.Provider,source.Url,deadline.Token,offset);
+            using var retry=offset>0&&(int)first.StatusCode==416?await Fetch(client,source.Provider,source.Url,deadline.Token):null;
+            var response=retry??first;
+            response.EnsureSuccessStatusCode();
+            if((int)response.StatusCode==200)offset=0;
+            else if((int)response.StatusCode==206&&offset>0&&retry==null)
+            {
+                var range=response.Content.Headers.ContentRange;
+                if(range?.Unit!="bytes"||range.From!=offset||range.Length is not long length||range.To!=length-1||length<=offset||length>MaximumSize||source.Size!=null&&source.Size!=length)
+                    throw new IOException("Ungültiger Downloadbereich. Bitte erneut versuchen.");
+            }
+            else throw new IOException("Unerwartete Antwort des ISO-Servers.");
             if(response.Content.Headers.ContentType?.MediaType is "text/html" or "application/json")throw new IOException("Der Anbieter hat eine Webseite statt einer ISO geliefert. Bei Microsoft bitte einen frischen Downloadlink erzeugen.");
-            long? expected=source.Size??response.Content.Headers.ContentLength;
+            long? expected=source.Size??response.Content.Headers.ContentRange?.Length??response.Content.Headers.ContentLength;
             if(expected is <=0 or >MaximumSize)throw new IOException("Der Anbieter meldet eine unerwartete ISO-Größe.");
-            if(source.Size!=null&&response.Content.Headers.ContentLength is long supplied&&supplied!=source.Size)throw new IOException("ISO-Größe weicht vom offiziellen Releasekatalog ab.");
+            if(expected!=null&&response.Content.Headers.ContentLength is long supplied&&supplied!=expected-offset)throw new IOException("ISO-Größe weicht vom offiziellen Releasekatalog ab.");
             var root=Path.GetPathRoot(destination)!;
             if(expected is long needed&&new DriveInfo(root).AvailableFreeSpace<needed+256L*1024*1024)throw new IOException("Zu wenig freier Speicher für die ISO und 256 MiB Reserve.");
             await using var input=await response.Content.ReadAsStreamAsync(deadline.Token);
             using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);long total=0;int last=-1;var buffer=new byte[1024*1024];
             await using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None,buffer.Length,true))
             {
+                if(offset>0)
+                {
+                    log($"Download wird ab {offset/1048576.0:F1} MiB fortgesetzt. Vorhandene Daten werden geprüft.");
+                    await using var previous=File.OpenRead(saved);
+                    if(previous.Length!=offset)throw new IOException("Die Teildatei wurde verändert.");
+                    while(total<offset)
+                    {
+                        int n=await previous.ReadAsync(buffer,deadline.Token);
+                        if(n==0)throw new IOException("Teildatei unvollständig.");
+                        await output.WriteAsync(buffer.AsMemory(0,n),deadline.Token);
+                        hash.AppendData(buffer,0,n);total+=n;
+                    }
+                }
                 while(true)
                 {
-                    int count=await input.ReadAsync(buffer,deadline.Token);if(count==0)break;total+=count;
+                    int count;
+                    try{count=await input.ReadAsync(buffer,deadline.Token);}
+                    catch(Exception ex) when(ex is IOException or HttpRequestException or OperationCanceledException){interrupted=true;throw;}
+                    if(count==0)break;total+=count;
                     if(total>MaximumSize||expected is long maximum&&total>maximum)throw new IOException("ISO-Download überschreitet die erwartete Größe.");
                     await output.WriteAsync(buffer.AsMemory(0,count),deadline.Token);hash.AppendData(buffer,0,count);
                     if(expected is long size){double percent=100.0*total/size;progress(percent);if((int)percent/10!=last){log($"ISO laden: {percent:F0} % · {total/1073741824.0:F2} GiB");last=(int)percent/10;}}
@@ -181,13 +247,23 @@ public static class IsoDownloads
                 }
                 await output.FlushAsync(deadline.Token);
             }
-            if(expected is long complete&&total!=complete)throw new IOException("Der ISO-Download ist unvollständig.");
+            if(expected is long complete&&total!=complete){interrupted=true;throw new IOException("Der ISO-Download ist unvollständig.");}
+            if(source.Sha256!=null)File.Delete(saved);
             string digest=Convert.ToHexString(hash.GetHashAndReset());
             if(source.Sha256!=null&&!digest.Equals(source.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Die ISO stimmt nicht mit der offiziellen SHA-256-Prüfsumme überein.");
             ValidateIsoFile(temporary);token.ThrowIfCancellationRequested();File.Move(temporary,destination,true);
             log(source.Sha256!=null?"ISO vollständig geladen; offizielle SHA-256-Prüfsumme bestätigt.":"ISO vollständig geladen. SHA-256 berechnet; keine Microsoft-Vergleichsprüfsumme eingegeben.");
             return new(destination,digest,source.Sha256!=null,source.Provider);
         }
-        finally{if(File.Exists(temporary))File.Delete(temporary);}
+        catch(Exception ex) when(interrupted&&!token.IsCancellationRequested&&source.Sha256!=null&&File.Exists(temporary)&&new FileInfo(temporary).Length>offset)
+        {
+            File.Move(temporary,saved,true);
+            throw new IOException("Verbindung unterbrochen. Zum Fortsetzen innerhalb von sieben Tagen dieselbe ISO und denselben Speicherort wählen.",ex);
+        }
+        finally
+        {
+            if(File.Exists(temporary))File.Delete(temporary);
+            if(token.IsCancellationRequested&&source.Sha256!=null)File.Delete(saved);
+        }
     }
 }

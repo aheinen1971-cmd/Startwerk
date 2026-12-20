@@ -72,3 +72,13 @@ Quellen und Grenzen:
 - https://support.microsoft.com/en-gb/windows/experience/compatibility/windows-11-on-devices-that-don-t-meet-minimum-system-requirements
 
 Tests prüfen die erzeugte Datei und Schutzfälle; kein vollständiger Installationsversuch mit echter Windows-11-ISO auf alter Hardware durchgeführt.
+
+## Verbesserungen in 0.7.3
+
+Nach einem Update zeigt Startwerk beim ersten Start innerhalb von 24 Stunden die installierte Version an. Die Meldung setzt voraus, dass die laufende EXE zum signierten Update und zum Installationspfad passt.
+
+Unter **Updates → Verlauf** erscheinen die Installationen der letzten 30 Tage für diese EXE und das konfigurierte GitHub-Projekt. Die Rückkehr zur direkten Vorgängerversion benötigt eine intakte Sicherung und eine Internetverbindung für den Abgleich mit der signierten Beschreibung des früheren GitHub-Releases. Lokal erstellte EXE-Dateien können von der veröffentlichten Datei abweichen. In diesem Fall wird die Rückkehr gesperrt. Nach der Prüfung schließt Startwerk und fragt vor dem Ersetzen nochmals nach. Bei Zustimmung wird die automatische Installation ausgeschaltet, damit die alte Version erhalten bleibt. Sie lässt sich unter Updates wieder einschalten.
+
+Nach einer Verbindungsunterbrechung dieselbe ISO mit demselben Zielpfad wählen. Startwerk verwendet vorhandene Daten nur bei passender Anbieter-Prüfsumme. Unterstützt der Server keine Teilanfragen, beginnt der Download von vorn. Für die Arbeitskopie muss zusätzlich Platz für die vollständige ISO und 256 MiB Reserve vorhanden sein. Erst nach SHA-256- und Formatprüfung wird die fertige Datei übernommen. Ein bewusster Abbruch entfernt die Teildatei. Beim nächsten Download an denselben Zielpfad entfernt Startwerk gespeicherte Teile, die älter als sieben Tage sind.
+
+Bei typischen USB- und Downloadfehlern ergänzt Startwerk die ursprüngliche Meldung um passende Schritte, etwa Explorer-Fenster schließen, Speicherplatz freigeben oder einen anderen USB-Anschluss verwenden.

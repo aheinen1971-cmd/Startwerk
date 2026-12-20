@@ -248,7 +248,7 @@ public partial class IsoDownloadWindow : Window
             SetWorking(false);DialogResult=true;
         }
         catch(OperationCanceledException){Status.Text="Download abgebrochen; unvollständige Datei verworfen.";}
-        catch(Exception ex){Status.Text="ISO nicht übernommen";AddLog(ex.Message);}
+        catch(Exception ex){Status.Text="ISO nicht übernommen";AddLog(ErrorHelp.Describe(ex));}
         finally{cancellation.Dispose();cancellation=null;SetWorking(false);}
     }
     async void OpenMicrosoft(object sender,RoutedEventArgs e)
