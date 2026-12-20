@@ -139,6 +139,8 @@ public static class Backend
         await RunEmbeddedUsb(false, new { Path = path, InspectOnly = true }, lines.Add);
         return JsonSerializer.Deserialize<IsoFacts>(string.Join("\n", lines)) ?? throw new IOException("Abbild-Erkennung lieferte kein Ergebnis.");
     }
+    internal static Task SplitNative(string file,string folder,Action<string> log)
+        =>RunEmbeddedUsb(false,new {NativeSplit=true,Path=file,Work=folder},log);
     public static Task TestEmbeddedUsb(Action<string> log) => RunEmbeddedUsb(true, null, log);
     static async Task<int> RunEmbeddedUsb(bool selfTest, object? request, Action<string> log, bool allowCancellation = false)
     {

@@ -31,6 +31,9 @@ jobs:
       - name: Validate website safety and six-hour schedule
         shell: pwsh
         run: dotnet run --project tools/WebsiteTests/WebsiteTests.csproj -c Release
+      - name: Validate PC recommendations, multiboot safeguards and virtual boot profiles
+        shell: pwsh
+        run: dotnet run --project tools/FeatureTests/FeatureTests.csproj -c Release
       - name: Validate USB image recognition and boot plans
         shell: pwsh
         run: dotnet run --project tools/UsbPlanTests/UsbPlanTests.csproj -c Release

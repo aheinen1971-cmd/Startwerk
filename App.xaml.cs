@@ -55,6 +55,8 @@ public partial class App : Application
                    updates.FindName("RestoreButton") is not System.Windows.Controls.Button restore||restore.Visibility!=Visibility.Collapsed)
                     throw new IOException("Updatefenster nicht korrekt initialisiert.");
                 messages.Add("PASS: Update history available and restore hidden until verification.");
+                if(owner.FeaturePanel.Children.Count!=3)throw new IOException("Neue Werkzeuge fehlen.");
+                messages.Add("PASS: Multi-Boot, Starttest und PC-Prüfung im Hauptfenster geladen.");
                 await Backend.TestEmbeddedUsb(messages.Add);
                 bool rejected=false;
                 try { await Backend.WriteUsb("",new Target("test","Invalid",-1,"invalid",1,"invalid"),false,true,messages.Add); }

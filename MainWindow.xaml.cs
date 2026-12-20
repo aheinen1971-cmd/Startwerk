@@ -222,7 +222,7 @@ public partial class MainWindow : Window
     }
     void SetBusy(bool value)
     {
-        busy=value;Settings.IsEnabled=!value;Navigation.IsEnabled=!value;StartButton.IsEnabled=!value;
+        busy=value;Settings.IsEnabled=!value;Navigation.IsEnabled=!value;StartButton.IsEnabled=!value;FeaturePanel.IsEnabled=!value;
         Progress.IsIndeterminate=value;if(value){Progress.Value=0;Status.Text="Vorgang läuft …";}
     }
     async void Start(object sender,RoutedEventArgs e)

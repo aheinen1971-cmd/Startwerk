@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 
 namespace Startwerk;
 
+internal enum ProbeMode { Bios, Uefi, Secure, BiosLinux }
 static class BootProbe
 {
     public const string CodeFile = "OVMF_CODE_4M.secboot.fd";
@@ -25,34 +26,48 @@ static class BootProbe
             throw new IOException("Die Prüfsumme der Startdatei stimmt nicht mit dem geprüften Bootprofil überein.");
     }
 
-    public static async Task<string> Run(Target target, string qemu, string firmware, Action<string> log, CancellationToken token)
+    public static async Task<string> Run(Target target, string qemu, string firmware, Action<string> log, CancellationToken token, ProbeMode mode=ProbeMode.Secure)
     {
         string temporary = Path.Combine(Path.GetTempPath(), "Startwerk-Bootprobe-" + Guid.NewGuid().ToString("N"));
         var drive = new DriveInfo(Path.GetPathRoot(temporary)!);
         if (drive.DriveType != DriveType.Fixed || target.Size <= 0 || drive.AvailableFreeSpace - 512L * 1024 * 1024 < target.Size)
             throw new IOException("Die Bootprobe braucht auf dem internen temporären Laufwerk freien Platz in Größe des Sticks plus 512 MiB.");
-        string code = Path.Combine(temporary, "code.fd"), keys = Path.Combine(temporary, "keys.fd");
         string image = Path.Combine(temporary, "stick.img");
         Directory.CreateDirectory(temporary);
         try
         {
-            CopyFirmware(Path.Combine(firmware, CodeFile), code, 3653632, CodeHash);
-            CopyFirmware(Path.Combine(firmware, KeysFile), keys, 540672, KeysHash);
             using (File.Open(image, FileMode.CreateNew)) { }
             log("Der ausgewählte Stick wird schreibgeschützt auf den PC kopiert.");
             string digest = await Backend.CopyUsbForProbe(target, image, log, token);
             if (new FileInfo(image).Length != target.Size) throw new IOException("Die Kopie des USB-Sticks ist unvollständig.");
-            log("Die virtuelle UEFI-Bootprobe wird gestartet.");
-            await RunQemu(BuildStartInfo(qemu, image, code, keys), token);
+            log("Virtueller Starttest · "+mode);
+            await RunImage(image,qemu,firmware,mode,token);
             return digest;
         }
         finally
         {
             File.Delete(image);
-            File.Delete(keys);
-            File.Delete(code);
             Directory.Delete(temporary);
         }
+    }
+
+    internal static async Task RunImage(string image,string qemu,string firmware,ProbeMode mode,CancellationToken token)
+    {
+        using var source=File.OpenRead(image);
+        string folder=Directory.CreateTempSubdirectory("Startwerk-VM-").FullName;
+        string code=Path.Combine(folder,"code.fd"),keys=Path.Combine(folder,"vars.fd");
+        try
+        {
+            if(mode is ProbeMode.Uefi or ProbeMode.Secure)
+            {
+                CopyFirmware(Path.Combine(firmware,CodeFile),code,3653632,CodeHash);
+                if(mode==ProbeMode.Secure)CopyFirmware(Path.Combine(firmware,KeysFile),keys,540672,KeysHash);
+                else CopyFirmware(Path.Combine(Path.GetDirectoryName(qemu)!,"share","edk2-i386-vars.fd"),keys,540672,
+                    "5D2AC383371B408398ACCEE7EC27C8C09EA5B74A0DE0CEEA6513388B15BE5D1E");
+            }
+            await RunQemu(BuildStartInfo(qemu,image,code,keys,mode),token);
+        }
+        finally{File.Delete(keys);File.Delete(code);Directory.Delete(folder);}
     }
 
     static void CopyFirmware(string source, string destination, int length, string expected)
@@ -67,7 +82,7 @@ static class BootProbe
         output.Write(data);
     }
 
-    internal static ProcessStartInfo BuildStartInfo(string qemu, string image, string code, string keys)
+    internal static ProcessStartInfo BuildStartInfo(string qemu, string image, string code, string keys,ProbeMode mode=ProbeMode.Secure)
     {
         static string Value(string path) => Path.GetFullPath(path).Replace(",", ",,");
         var start = new ProcessStartInfo(Path.GetFullPath(qemu))
@@ -77,16 +92,18 @@ static class BootProbe
         };
         foreach (string arg in new[]
         {
-            "-name", "Startwerk · UEFI-Bootprobe", "-no-user-config", "-machine", "q35,smm=on",
+            "-name", "Startwerk · Starttest "+mode, "-no-user-config", "-machine", mode==ProbeMode.BiosLinux?"q35,smm=on,hpet=off":"q35,smm=on",
             "-accel", "tcg", "-cpu", "max", "-smp", "2", "-m", "4096", "-nic", "none",
             "-display", "gtk", "-monitor", "none", "-serial", "none",
-            "-global", "driver=cfi.pflash01,property=secure,value=on",
-            "-drive", $"if=pflash,format=raw,readonly=on,file={Value(code)}",
-            "-drive", $"if=pflash,format=raw,file={Value(keys)}",
             "-device", "qemu-xhci,id=usb3",
             "-drive", $"if=none,format=raw,readonly=on,id=stick,file={Value(image)}",
             "-device", "usb-storage,bus=usb3.0,drive=stick,bootindex=1,removable=on"
         }) start.ArgumentList.Add(arg);
+        // Use the legacy timer for guests which fail the IO-APIC timer check.
+        if(mode is ProbeMode.Secure or ProbeMode.Uefi)
+            foreach(string arg in new[]{"-global","driver=cfi.pflash01,property=secure,value=on",
+                "-drive",$"if=pflash,format=raw,readonly=on,file={Value(code)}",
+                "-drive",$"if=pflash,format=raw,file={Value(keys)}"})start.ArgumentList.Add(arg);
         return start;
     }
 

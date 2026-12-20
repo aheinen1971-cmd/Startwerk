@@ -1,6 +1,6 @@
-Startwerk 0.7.3
+Startwerk 0.8.0
 
-- Nach einem erfolgreichen Update zeigt Startwerk beim Neustart die neue Versionsnummer an.
-- Unter „Updates → Verlauf“ findest du die Installationen und Sicherungen der letzten 30 Tage. Vor der Rückkehr zur Vorgängerversion prüft Startwerk die Sicherung online anhand der signierten GitHub-Veröffentlichung. Abweichende lokale Builds werden abgelehnt. Nach bestätigter Rückkehr ist die automatische Installation ausgeschaltet, bis du sie wieder aktivierst.
-- Unterbrochene Windows- und Linux-ISO-Downloads lassen sich innerhalb von sieben Tagen fortsetzen. Wähle dieselbe ISO und denselben Speicherort. Dafür sind eine Anbieter-Prüfsumme und ein Server mit Unterstützung für Teilanfragen erforderlich. Startwerk prüft anschließend die gesamte Datei.
-- Bei typischen USB- und Downloadfehlern zeigt Startwerk konkrete Schritte zur Behebung an.
+- Unter „Multi-Boot erstellen“ kannst du Windows und Linux Mint für UEFI x64 auf einem Stick kombinieren. Startwerk übernimmt die EFI-Dateien aus den Original-ISOs und teilt große Windows-Installationsdateien für FAT32 auf.
+- Im Startmenü ist der Mint-Kompatibilitätsmodus vorausgewählt. Bestätige mit Eingabe. In virtuellen Tests erreichte Mint 22 damit den Desktop mit und ohne Secure Boot. Windows 11 erreichte mit Secure Boot die Sprachauswahl. Der normale Mint-Eintrag blieb in der Testumgebung hängen. Auf echter Hardware hängt der Start unter anderem von den hinterlegten Schlüsseln ab.
+- Für BIOS und weitere ISO-Kombinationen steht das Ventoy-Profil zur Verfügung. Secure Boot kann Ventoy blockieren. Bestehende Sticks bleiben beim Programmupdate unverändert. Um das neue UEFI-Profil zu verwenden, erstelle das Abbild neu und sichere deine Daten vor dem Schreiben auf USB.
+- Mit dem virtuellen Starttest kannst du Abbilder und USB-Kopien in QEMU prüfen. Die PC-Prüfung schlägt passende Windows-Starteinstellungen vor.

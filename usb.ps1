@@ -359,6 +359,10 @@ public static class StartwerkNative {
    var head=new byte[512]; if(src.Read(head,0,head.Length)!=512) throw new IOException("Abbildkopf unvollstaendig.");
    bool partition=false; for(int i=0;i<4;i++) if(head[450+i*16]!=0 && BitConverter.ToUInt32(head,458+i*16)>0) partition=true;
    if(head[510]!=0x55 || head[511]!=0xAA || !partition) throw new IOException("Kein partitioniertes USB-Abbild erkannt. Bitte eine Hybrid-ISO oder ein vollstaendiges Datentraeger-IMG verwenden.");
+   if(sector!=512 && head[450]==12 && BitConverter.ToUInt32(head,454)==2048 && head[451]==254)
+    throw new IOException("UEFI-FAT32-Abbilder mit 512-Byte-Sektoren brauchen einen passenden Stick.");
+   if(sector!=512 && head[450]==7 && head[466]==0xEF && BitConverter.ToUInt32(head,454)==2048 && BitConverter.ToUInt32(head,474)==65536)
+    throw new IOException("Dieses Multi-Boot-Abbild braucht einen Stick mit 512-Byte-Logiksektoren.");
    // Windows installation ISOs need file extraction rather than raw writing.
   }
  }
@@ -467,6 +471,12 @@ if ($SelfTest) {
         if (-not $rejected) { throw 'Zu kleines Ziel akzeptiert' }
         $rejected=$false; try { [StartwerkNative]::ValidateImage($testFile,8192,123) } catch { $rejected=$true }
         if (-not $rejected) { throw 'Sektorgroesse nicht validiert' }
+        $data[450]=7; $data[466]=239; $data[454]=0; $data[455]=8; $data[476]=1
+        [IO.File]::WriteAllBytes($testFile,$data)
+        $rejected=$false; try { [StartwerkNative]::ValidateImage($testFile,8192,4096) } catch { $rejected=$true }
+        if (-not $rejected) { throw 'Multi-Boot auf 4Kn akzeptiert' }
+        [StartwerkNative]::ValidateImage($testFile,8192,512)
+        Write-Output 'PASS: Multi-Boot layout restricted to 512-byte logical sectors.'
         $final=[StartwerkNative]::FinalPath($testFile)
         if ($final -notmatch '^\\\\\?\\[A-Za-z]:\\') { throw "Ungueltige Pfadaufloesung: $final" }
         $copy=$testFile+'.copy'
@@ -546,6 +556,18 @@ try {
     if (!$PSBoundParameters.ContainsKey('RequestJson')) { $RequestJson=[Console]::ReadLine() }
     $request = $RequestJson | ConvertFrom-Json
     if ($null -eq $request) { throw 'Auftrag fehlt.' }
+    if ($request.NativeSplit) {
+        $work=[IO.Path]::GetFullPath([string]$request.Work)
+        $file=Get-Item -LiteralPath ([string]$request.Path) -ErrorAction Stop
+        if ($file.FullName -notmatch '^[A-Za-z]:\\sources\\install\.(esd|wim)$' -or
+            [IO.Path]::GetDirectoryName($work) -ine [IO.Path]::GetTempPath().TrimEnd('\') -or
+            [IO.Path]::GetFileName($work) -notmatch '^Startwerk-Uefi-[a-f0-9]{32}$' -or
+            ((Get-Item -LiteralPath $work -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            @(Get-ChildItem -LiteralPath $work -Force).Count) { throw 'Ungueltiger Arbeitsordner oder Quelle.' }
+        $parts=@(Split-WindowsInstallImage $file $work)
+        Write-Output "FAT32: $($parts.Count) Windows-Teile erstellt."
+        return
+    }
     if ($request.InspectOnly) {
         $imagePath = [IO.Path]::GetFullPath([string]$request.Path)
         if ([IO.Path]::GetExtension($imagePath) -ine '.iso') { throw 'Nur ISO-Abbilder koennen schreibgeschuetzt eingebunden werden.' }
