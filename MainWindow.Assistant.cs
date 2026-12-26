@@ -16,9 +16,9 @@ public partial class MainWindow
         if(busy)return;
         var service=new ChatGptAssistant();
         var dialog=new Window{Owner=this,Title="Startwerk · ChatGPT-Assistent",Width=900,Height=760,MinWidth=680,MinHeight=560,
-            WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=new SolidColorBrush(Color.FromRgb(16,21,31)),Foreground=Brushes.White};
+            WindowStartupLocation=WindowStartupLocation.CenterOwner};
         var panel=new DockPanel{Margin=new Thickness(20)};var top=new StackPanel();DockPanel.SetDock(top,Dock.Top);panel.Children.Add(top);
-        top.Children.Add(new TextBlock{Text="ChatGPT-Assistent",FontSize=24,Margin=new Thickness(0,0,0,8)});
+        top.Children.Add(new TextBlock{Text="ChatGPT-Assistent",FontWeight=FontWeights.SemiBold,FontSize=26,Margin=new Thickness(0,0,0,8)});
         top.Children.Add(new TextBlock{Text="Nutzt dein ChatGPT-Abo und gegebenenfalls von dir freigegebenes Guthaben. Die Diagnose wird online an OpenAI gesendet, wenn du „Bericht auswerten“ startest.",TextWrapping=TextWrapping.Wrap});
         var controls=new WrapPanel{Margin=new Thickness(0,12,0,8)};top.Children.Add(controls);
         Button Button(string name){var b=new Button{Content=name,Padding=new Thickness(10),Margin=new Thickness(0,0,8,6)};controls.Children.Add(b);return b;}
@@ -35,7 +35,7 @@ public partial class MainWindow
         var tabs=new TabControl();var answer=new TextBox{IsReadOnly=true,Text="Hier erscheint die ChatGPT-Einschätzung.",TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(12)};
         tabs.Items.Add(new TabItem{Header="Antwort",Content=answer});
         tabs.Items.Add(new TabItem{Header="Bericht vor dem Senden ansehen",Content=new TextBox{IsReadOnly=true,Text=context,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(12)}});
-        panel.Children.Add(tabs);dialog.Content=panel;
+        panel.Children.Add(tabs);dialog.Content=panel;DialogDesign.Apply(dialog,620);DialogDesign.Primary(analyse);
         CancellationTokenSource? active=null;bool changing=false;
         ChatGptAccount? Selected()=>accounts.SelectedItem as ChatGptAccount;
         void Enabled()
@@ -77,7 +77,7 @@ public partial class MainWindow
             dialog.Activate();
             if(!account.WelcomeShown)
             {
-                MessageBox.Show(dialog,"Du verwendest dein ChatGPT-Abo. Unterstützte Anfragen zählen gegen dessen Nutzungsgrenzen und gegebenenfalls gegen von dir freigegebenes Guthaben. Unter „Nutzung verwalten“ kannst du die Nutzung und Freigabe prüfen.","Du verwendest dein ChatGPT-Abo",MessageBoxButton.OK,MessageBoxImage.Information);
+                DialogDesign.Show(dialog,"Du verwendest dein ChatGPT-Abo. Unterstützte Anfragen zählen gegen dessen Nutzungsgrenzen und gegebenenfalls gegen von dir freigegebenes Guthaben. Unter „Nutzung verwalten“ kannst du die Nutzung und Freigabe prüfen.","Du verwendest dein ChatGPT-Abo",MessageBoxButton.OK,MessageBoxImage.Information);
                 await service.Welcome(account.Key,token);
             }
             await Catalog(token);

@@ -12,7 +12,7 @@ public partial class MainWindow
     void UpdateWriteProgress(CapacityProgress state) => Dispatcher.Invoke(() =>
     {
         Progress.IsIndeterminate = false;
-        Progress.Value = state.PhasePercent;
+        Progress.Value = state.PhasePercent;ShowSample(state,false);
         string phase = state.Phase == "write" ? "Schreiben" : "Rücklesen";
         string remaining = state.Remaining is { } duration
             ? $"ca. {(int)duration.TotalHours:D2}:{duration.Minutes:D2}:{duration.Seconds:D2}"
@@ -28,14 +28,14 @@ public partial class MainWindow
         if (capacityCancellation is null || capacityCancellation.IsCancellationRequested) return;
         CancelCapacityButton.IsEnabled = false;
         Status.Text = "Abbruch angefordert. Bitte warte, bis der Stick freigegeben ist …";
-        capacityCancellation.Cancel();
+        capacityCancellation.Cancel();TaskTitle.Text="Abbruch angefordert …";SyncAction();
     }
 
     void UpdateCapacityProgress(CapacityProgress state) => Dispatcher.Invoke(() =>
     {
         if (capacityCancellation is null || capacityCancellation.IsCancellationRequested) return;
         Progress.IsIndeterminate = false;
-        Progress.Value = state.OverallPercent;
+        Progress.Value = state.OverallPercent;ShowSample(state,true);
         string phase = state.Phase == "write" ? "Schreiben" : "Zurücklesen";
         string remaining = state.Remaining is { } duration
             ? $"ca. {(int)duration.TotalHours:D2}:{duration.Minutes:D2}:{duration.Seconds:D2}"
@@ -48,7 +48,7 @@ public partial class MainWindow
         if (busy) return;
         if (Targets.SelectedItem is not Target target)
         {
-            MessageBox.Show(this, "Bitte einen USB-Stick auswählen.");
+            DialogDesign.Show(this, "Bitte einen USB-Stick auswählen.");
             return;
         }
         bool test = Equals(((Button)sender).Tag, "Test");
@@ -66,7 +66,7 @@ public partial class MainWindow
             if (test)
             {
                 using var cancellation = new CancellationTokenSource();
-                capacityCancellation = cancellation;
+                capacityCancellation = cancellation;Navigate(HomeNav);SyncAction();
                 CancelCapacityButton.IsEnabled = true;
                 CancelCapacityButton.Visibility = Visibility.Visible;
                 try
@@ -93,11 +93,11 @@ public partial class MainWindow
         {
             result = "USB-Vorgang fehlgeschlagen";
             AddLog(ex.Message);
-            MessageBox.Show(this, ex.Message, result, MessageBoxButton.OK, MessageBoxImage.Error);
+            DialogDesign.Show(this, ex.Message, result, MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally { SetBusy(false); }
         await Refresh();
-        Status.Text = result;
+        Status.Text = result;TaskTitle.Text=result;
     }
 
     async void CheckImageHash(object sender, RoutedEventArgs e)
@@ -112,6 +112,13 @@ public partial class MainWindow
         };
         if (file.ShowDialog(this) != true) return;
 
+        var expected=AskChecksum();
+        if(expected==null)return;
+        await CompareChecksum(file.FileName,expected);
+    }
+
+    internal string? AskChecksum()
+    {
         var dialog = new Window
         {
             Owner = this, Title = "Datei-Prüfsumme", Width = 620,
@@ -133,17 +140,26 @@ public partial class MainWindow
             calculate.IsEnabled = value.Length == 0 || value.Length == 64 && value.All(Uri.IsHexDigit);
         };
         calculate.Click += (_, _) => dialog.DialogResult = true;
-        panel.Children.Add(calculate);
+        DialogDesign.Primary(calculate);
+        var buttons=new WrapPanel();
+        buttons.Children.Add(calculate);
+        buttons.Children.Add(new Button{Content="Abbrechen",IsCancel=true});
+        panel.Children.Add(buttons);
         dialog.Content = panel;
-        if (dialog.ShowDialog() != true) return;
+        DialogDesign.Apply(dialog);
+        dialog.Loaded+=(_,_)=>input.Focus();
+        return dialog.ShowDialog()==true?input.Text.Trim():null;
+    }
 
-        string expected = input.Text.Trim();
+    async Task CompareChecksum(string fileName,string expected)
+    {
         SetBusy(true);
         try
         {
             Status.Text = "SHA-256 wird berechnet …";
-            var (digest, matches) = await Backend.CheckFileHash(file.FileName, expected);
-            if (matches.HasValue && string.Equals(file.FileName, ImagePath.Text, StringComparison.OrdinalIgnoreCase))
+            var (digest, matches) = await Backend.CheckFileHash(fileName, expected);
+            if(matches.HasValue)MarkVerified(fileName,matches.Value);
+            if (matches.HasValue && string.Equals(fileName, ImagePath.Text, StringComparison.OrdinalIgnoreCase))
                 selectedManualHash = matches.Value ? digest : null;
             Status.Text = matches switch
             {
@@ -151,7 +167,7 @@ public partial class MainWindow
                 false => "Prüfsumme weicht ab",
                 null => "SHA-256 berechnet"
             };
-            AddLog($"{Path.GetFileName(file.FileName)} · SHA-256: {digest}");
+            AddLog($"{Path.GetFileName(fileName)} · SHA-256: {digest}");
             if (matches.HasValue) AddLog(Status.Text + " · Anbieter: " + expected);
         }
         catch (Exception ex)

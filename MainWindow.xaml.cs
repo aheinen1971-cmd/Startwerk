@@ -20,17 +20,22 @@ public partial class MainWindow : Window
     readonly System.Windows.Threading.DispatcherTimer updateTimer=new(){Interval=TimeSpan.FromSeconds(30)};
     readonly System.Windows.Threading.DispatcherTimer websiteTimer=new(){Interval=TimeSpan.FromMinutes(1)};
     bool checkingWebsites;
-    void OpenWebsites(object sender,RoutedEventArgs e){if(!busy)new WebsiteWindow(this).ShowDialog();}
+    void OpenWebsites(object sender,RoutedEventArgs e)
+    {
+        if(busy)return;
+        new WebsiteWindow(this).ShowDialog();
+        if(WebsiteSafety.Load(WebsiteMonitor.ReportPath) is {} report)ShowHealth(report);
+    }
     async Task CheckWebsites()
     {
         if(checkingWebsites||busy||InstallingUpdate)return;checkingWebsites=true;
         try
         {
             var previous=WebsiteSafety.Load(WebsiteMonitor.ReportPath);
-            if(previous!=null){WebsiteButton.Content=previous.ButtonText;WebsiteButton.ToolTip=previous.Summary;}
+            if(previous!=null){WebsiteButton.Content=previous.ButtonText;WebsiteButton.ToolTip=previous.Summary;ShowHealth(previous);}
             if(!WebsiteMonitor.IsDue())return;
             var report=await WebsiteMonitor.Refresh();
-            WebsiteButton.Content=report.ButtonText;WebsiteButton.ToolTip=report.Summary;
+            WebsiteButton.Content=report.ButtonText;WebsiteButton.ToolTip=report.Summary;ShowHealth(report);
             AddLog($"Webseitenprüfung abgeschlossen. {report.Summary}. Nächste Prüfung {WebsiteSafety.NextCheck(report).ToLocalTime():HH:mm}.");
             if(report.Results.Any(r=>r.State is "Blocked" or "Unavailable"))await CheckUpdatesOnStartup(true);
         }
@@ -77,7 +82,7 @@ public partial class MainWindow : Window
         {
             var available=await Updates.Check(settings.Repository);settings.LastCheckUtc=DateTime.UtcNow;Updates.SaveSettings(settings);
             if(available==null)return;
-            UpdateButton.Content="Update "+available.Payload.Version;AddLog("Update "+available.Payload.Version+" verfügbar.");
+            PrefsNav.Content="Einstellungen •";UpdateButton.Content="Update "+available.Payload.Version;AddLog("Update "+available.Payload.Version+" verfügbar.");
             var latestSettings=Updates.LoadSettings();
             if(latestSettings.AutoInstall&&string.Equals(latestSettings.Repository,available.Payload.Repository,StringComparison.OrdinalIgnoreCase))
             {
@@ -102,13 +107,16 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();Title="Startwerk · Version "+Updates.VersionText;
-        AppVersion.Text="Version "+Updates.VersionText+"\n\nUSB-Sticks startklar.\nUpdates über GitHub.";
+        AppVersion.Text="Version "+Updates.VersionText;SetupDashboard();
         ConfigureMode();UpdateBootInfo();
         updateTimer.Tick+=(_,_)=>{try{if(pendingUpdate!=null&&CanAutoInstall())InstallPreparedUpdate(pendingUpdate);}catch(Exception ex){updateTimer.Stop();AddLog("Update: "+ex.Message);}};
         websiteTimer.Tick+=async(_,_)=>{await CleanupUpdates();await CheckWebsites();};
         Loaded+=async(_,_)=>{
             await Refresh();
-            if(Environment.GetCommandLineArgs().Contains("--preview"))return;
+            if(Environment.GetCommandLineArgs().Contains("--preview")||Environment.GetCommandLineArgs().Contains("--iso-page-test")){
+                if(WebsiteSafety.Load(WebsiteMonitor.ReportPath) is {} report)ShowHealth(report);
+                return;
+            }
             try
             {
                 var notice=await Task.Run(()=>Updates.Notice(Updates.Cache,Environment.ProcessPath!,Updates.LoadSettings().Repository));
@@ -195,7 +203,8 @@ public partial class MainWindow : Window
             try{if(image.Windows)WindowsMode.IsChecked=true;else RawMode.IsChecked=true;ConfigureMode();BootChoice.SelectedIndex=PcPreset.SelectedIndex<3?PcPreset.SelectedIndex:image.Efi?0:1;}
             finally{selectingSource=false;}
             selectedImage=image;ImagePath.Text=image.Path;ImageInfo.Text=$"{image.Bytes/1073741824.0:F2} GiB"+(preparedImage is null?"":" entpackt")+$" · {image.Description}"+(image.Windows11?$" · Windows 11 ({image.Architecture})":"");
-            selectedDownload=download;
+            if(download!=null)MarkVerified(path,download.PublisherHashVerified);
+            selectedDownload=download;Navigate(UsbNav);
             Targets.SelectedIndex=-1;UpdateBootInfo();AddLog("Abbild erkannt: "+image.Description);
         }
         catch(Exception ex){ReleasePreparedImage();ImageInfo.Text="Abbild nicht ausgewählt: "+ex.Message;AddLog(ex.Message);}
@@ -218,20 +227,20 @@ public partial class MainWindow : Window
         Settings.IsEnabled=false;Navigation.IsEnabled=false;StartButton.IsEnabled=false;
         try{Targets.ItemsSource=null;var targets=await Task.Run(Backend.ListUsb);Targets.ItemsSource=targets;Status.Text=targets.Count==0?"Kein geeigneter USB-Stick gefunden":"Bitte Ziel auswählen";}
         catch(Exception ex){AddLog(ErrorHelp.Describe(ex));Status.Text="USB-Erkennung fehlgeschlagen";}
-        finally{Settings.IsEnabled=true;Navigation.IsEnabled=true;StartButton.IsEnabled=true;}
+        finally{Settings.IsEnabled=!busy;Navigation.IsEnabled=!busy;StartButton.IsEnabled=!busy;ShowSelection();}
     }
     void SetBusy(bool value)
     {
         busy=value;Settings.IsEnabled=!value;Navigation.IsEnabled=!value;StartButton.IsEnabled=!value;FeaturePanel.IsEnabled=!value;
-        Progress.IsIndeterminate=value;if(value){Progress.Value=0;Status.Text="Vorgang läuft …";}
+        DashboardBusy(value);Progress.IsIndeterminate=value;if(value){Progress.Value=0;Status.Text="Vorgang läuft …";}
     }
     async void Start(object sender,RoutedEventArgs e)
     {
         if(busy)return;
         bool win=WindowsMode.IsChecked==true,verify=Verify.IsChecked==true;string path=ImagePath.Text;
         string writePath=preparedImage?.Path??path;
-        if(!File.Exists(path)){MessageBox.Show(this,"Bitte zuerst eine gültige ISO- oder IMG-Datei auswählen.");return;}
-        if(Targets.SelectedItem is not Target target){MessageBox.Show(this,"Bitte einen USB-Stick auswählen.");return;}
+        if(!File.Exists(path)){DialogDesign.Show(this,"Bitte zuerst eine gültige ISO- oder IMG-Datei auswählen.");return;}
+        if(Targets.SelectedItem is not Target target){DialogDesign.Show(this,"Bitte einen USB-Stick auswählen.");return;}
         UsbPlan plan;
         SetBusy(true);
         try
@@ -241,19 +250,22 @@ public partial class MainWindow : Window
             plan=UsbPlan.Create(image,win?SelectedBoot:"Image",Windows11Compatibility.IsChecked==true);
             if(image.Bytes>target.Size)throw new IOException("Das Abbild ist größer als der ausgewählte USB-Datenträger.");
         }
-        catch(Exception ex){Status.Text="USB-Auftrag nicht gestartet";MessageBox.Show(this,ErrorHelp.Describe(ex),"USB-Auftrag nicht gestartet");return;}
+        catch(Exception ex){Status.Text="USB-Auftrag nicht gestartet";DialogDesign.Show(this,ErrorHelp.Describe(ex),"USB-Auftrag nicht gestartet");return;}
         finally{SetBusy(false);Progress.IsIndeterminate=false;}
         if(!ConfirmUsb(target,plan.Summary(target,verify),"Löschen und schreiben"))return;
-        SetBusy(true);
+        using var stop=new CancellationTokenSource();
+        capacityCancellation=stop;writing=true;SetBusy(true);
+        CancelCapacityButton.Content="Abbrechen";CancelCapacityButton.Visibility=Visibility.Visible;CancelCapacityButton.IsEnabled=true;
+        ShowSelection();Navigate(HomeNav);
         try
         {
-            Status.Text="SHA-256 für den Stickpass wird berechnet …";
+            TaskTitle.Text="Quelle wird geprüft";Status.Text="SHA-256 für den Stickpass wird berechnet …";
             await using var original=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,1024*1024,true);
-            string digest=Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(original));
+            string digest=Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(original,stop.Token));
             InvalidateStickPass(target);
             bool? efi=null;
             var evidence=new StickEvidence();
-            Status.Text="USB-Stick wird geschrieben …";
+            Status.Text="USB-Stick wird geschrieben …";if(!stop.IsCancellationRequested)TaskTitle.Text="USB-Stick wird erstellt";
             AddLog($"Start: {path} → {target.Label}");
             await Backend.WriteUsb(writePath,target,win,verify,line=>
             {
@@ -262,30 +274,41 @@ public partial class MainWindow : Window
                 else if(line.StartsWith("STICKPASS_FILE ",StringComparison.Ordinal)) evidence.Files.Add(System.Text.Json.JsonSerializer.Deserialize<StickFile>(line[15..])!);
                 else if(line.StartsWith("STICKPASS_RAW ",StringComparison.Ordinal)) evidence=System.Text.Json.JsonSerializer.Deserialize<StickEvidence>(line[14..])!;
                 else AddLog(line);
-            },plan.BootMode,plan.Windows11Compatibility,preparedImage is null?null:path,UpdateWriteProgress);
+            },plan.BootMode,plan.Windows11Compatibility,preparedImage is null?null:path,UpdateWriteProgress,stop.Token);
             lastStickPass=StickPass.Record(target,plan,digest,selectedDownload?.Provider,selectedDownload?.Sha256,selectedDownload?.PublisherHashVerified,verify,efi)
                 with { ManualHashMatched=string.Equals(digest,selectedManualHash,StringComparison.OrdinalIgnoreCase) };
             lastStickPass.Evidence=evidence;
             SaveStickPass(lastStickPass);
             StickPassButton.IsEnabled=true;
-            Progress.IsIndeterminate=false;Progress.Value=100;Status.Text="Abgeschlossen";
+            Progress.IsIndeterminate=false;Progress.Value=100;SetRing(100);Status.Text=TaskTitle.Text="Abgeschlossen";
             AddLog(verify?"USB-Stick geschrieben und Datenprüfung erfolgreich.":"USB-Stick geschrieben; Datenprüfung abgewählt.");
             AddLog("Stickpass verfügbar. Dort stehen Prüfergebnisse und Möglichkeiten zum Starttest.");
-            MessageBox.Show(this,"Der USB-Stick wurde erfolgreich erstellt. Der Stickpass ist in der Seitenleiste verfügbar.","Startwerk");
+            DialogDesign.Show(this,"Der USB-Stick wurde erfolgreich erstellt. Der Stickpass ist unter Einstellungen verfügbar.","Startwerk");
         }
-        catch(Exception ex){Status.Text="Fehlgeschlagen";AddLog("FEHLER: "+ErrorHelp.Describe(ex));MessageBox.Show(this,ErrorHelp.Describe(ex)+"\n\nNach einem Schreibfehler kann der USB-Stick unvollständig sein.","USB-Vorgang fehlgeschlagen",MessageBoxButton.OK,MessageBoxImage.Error);}
-        finally{SetBusy(false);}
+        catch(OperationCanceledException) when(stop.IsCancellationRequested){Status.Text="Abgebrochen";AddLog("Abbruch abgeschlossen. Der Stick kann unvollständig sein.");DialogDesign.Show(this,"Der Vorgang wurde abgebrochen. Der Stick kann unvollständig sein.","Startwerk");}
+        catch(Exception ex){Status.Text="Fehlgeschlagen";AddLog("FEHLER: "+ErrorHelp.Describe(ex));DialogDesign.Show(this,ErrorHelp.Describe(ex)+"\n\nNach einem Schreibfehler kann der USB-Stick unvollständig sein.","USB-Vorgang fehlgeschlagen",MessageBoxButton.OK,MessageBoxImage.Error);}
+        finally{
+            capacityCancellation=null;CancelCapacityButton.Visibility=Visibility.Collapsed;
+            CancelCapacityButton.Content="Test abbrechen";CancelCapacityButton.IsEnabled=true;
+            SetBusy(false);writing=false;
+        }
     }
 
     bool ConfirmUsb(Target target, string summary, string action)
     {
-        var dialog = new Window { Owner = this, Title = "USB-Auftrag prüfen und Ziel löschen", Width = 650, SizeToContent=SizeToContent.Height, MaxHeight=700, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = System.Windows.Media.Brushes.White };
+        var dialog = new Window { Owner = this, Title = "USB-Auftrag prüfen und Ziel löschen", Width = 650, SizeToContent=SizeToContent.Height, MaxHeight=700, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var panel = new StackPanel { Margin = new Thickness(24) };
-        panel.Children.Add(new TextBlock { Text = summary+$"\n\nZum Bestätigen eingeben: LÖSCHEN {target.Number}", TextWrapping = TextWrapping.Wrap, Foreground = System.Windows.Media.Brushes.Black });
+        DialogDesign.Apply(dialog);
+        panel.Children.Add(new TextBlock{Text="Daten auf dem Ziel werden gelöscht",FontSize=23,FontWeight=FontWeights.SemiBold,Margin=new(0,0,0,14)});
+        panel.Children.Add(new TextBlock { Text = summary+$"\n\nZum Bestätigen eingeben: LÖSCHEN {target.Number}", TextWrapping = TextWrapping.Wrap });
         var input = new TextBox { Margin = new Thickness(0, 16, 0, 16) }; panel.Children.Add(input);
-        var button = new Button { Content = action, IsEnabled = false };
+        var button = new Button { Content = action, IsEnabled = false, Background=System.Windows.Media.Brushes.Firebrick,Foreground=System.Windows.Media.Brushes.White };
         input.TextChanged += (_, _) => button.IsEnabled = input.Text == $"LÖSCHEN {target.Number}";
-        button.Click += (_, _) => dialog.DialogResult = true; panel.Children.Add(button);
+        button.Click += (_, _) => dialog.DialogResult = true;
+        var actions=new WrapPanel();
+        actions.Children.Add(new Button{Content="Abbrechen",IsCancel=true});
+        actions.Children.Add(button);panel.Children.Add(actions);
+        dialog.Loaded+=(_,_)=>input.Focus();
         dialog.Content = new ScrollViewer {Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}; return dialog.ShowDialog() == true;
     }
     void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -296,6 +319,6 @@ public partial class MainWindow : Window
             RequestCapacityCancellation();
             return;
         }
-        if (busy&&!InstallingUpdate) { e.Cancel = true; MessageBox.Show(this, "Bitte warte, bis der Vorgang beendet ist.", "Vorgang läuft"); }
+        if (busy&&!InstallingUpdate) { e.Cancel = true; DialogDesign.Show(this, "Bitte warte, bis der Vorgang beendet ist.", "Vorgang läuft"); }
     }
 }

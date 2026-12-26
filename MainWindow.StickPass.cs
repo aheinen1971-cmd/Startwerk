@@ -33,7 +33,7 @@ public partial class MainWindow
         try { history=passHistory.Load(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            MessageBox.Show(this,ex.Message,"Stickpass-Historie");
+            DialogDesign.Show(this,ex.Message,"Stickpass-Historie");
             return;
         }
         if(lastStickPass is { } current)
@@ -43,13 +43,13 @@ public partial class MainWindow
         }
         if(history.Count==0)
         {
-            MessageBox.Show(this,"Nach dem erfolgreichen Schreiben eines Sticks erscheint hier automatisch sein Stickpass.","Stickpass-Historie");
+            DialogDesign.Show(this,"Nach dem erfolgreichen Schreiben eines Sticks erscheint hier automatisch sein Stickpass.","Stickpass-Historie");
             return;
         }
         var pass=history[0];
         var dialog = new Window
         {
-            Owner = this, Title = "Startwerk-Stickpass", Width = 820, Height = 600,
+            Owner = this, Title = "Startwerk · Stickpässe", Width = 820, Height = 600,
             MinWidth = 620, MinHeight = 420, WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var panel = new DockPanel { Margin = new Thickness(18) };
@@ -69,6 +69,7 @@ public partial class MainWindow
         };
         panel.Children.Add(report);
         dialog.Content = panel;
+        DialogDesign.Apply(dialog,450);
 
         Button AddButton(string label)
         {
@@ -78,6 +79,7 @@ public partial class MainWindow
         }
 
         var save = AddButton("Stickpass speichern …");
+        DialogDesign.Primary(save);
         var probe = AddButton("UEFI-Bootprobe …");
         var physical = AddButton("Ergebnis am echten PC …");
         var compare = AddButton("Mit Stick vergleichen");
@@ -105,7 +107,7 @@ public partial class MainWindow
         cancel.Click += (_, _) => RequestStop();
         setup.Click+=async(_,_) =>
         {
-            var answer=MessageBox.Show(dialog,"Ist QEMU bereits auf deinem PC vorhanden?\n\nJa: vorhandene Installation auswählen.\nNein: geprüften Download laden und das Installationsfenster öffnen.",
+            var answer=DialogDesign.Show(dialog,"Ist QEMU bereits auf deinem PC vorhanden?\n\nJa: vorhandene Installation auswählen.\nNein: geprüften Download laden und das Installationsfenster öffnen.",
                 "Bootprobe einrichten",MessageBoxButton.YesNoCancel);
             if(answer==MessageBoxResult.Cancel)return;
             string? existing=null;
@@ -160,7 +162,7 @@ public partial class MainWindow
         };
         physical.Click += (_, _) =>
         {
-            var answer = MessageBox.Show(dialog, "Hast du den Stick auf einem echten PC gestartet und das Setup oder Live-System gesehen?\n\nJa: erreicht. Nein: nicht erreicht. Abbrechen: keine Änderung.",
+            var answer = DialogDesign.Show(dialog, "Hast du den Stick auf einem echten PC gestartet und das Setup oder Live-System gesehen?\n\nJa: erreicht. Nein: nicht erreicht. Abbrechen: keine Änderung.",
                 "Praxistest dokumentieren", MessageBoxButton.YesNoCancel);
             if (answer == MessageBoxResult.Cancel) return;
             pass.PhysicalResult = answer == MessageBoxResult.Yes ? "Setup oder Live-System erreicht (manuell bestätigt)" : "Setup oder Live-System nicht erreicht (manuell gemeldet)";
@@ -205,7 +207,7 @@ public partial class MainWindow
         };
         probe.Click += async (_, _) =>
         {
-            var answer = MessageBox.Show(dialog, "Startwerk erstellt eine temporäre Kopie des Sticks und startet sie mit QEMU ohne Netzwerk. Schließe das Testfenster, sobald du das Windows-Setup gesehen hast. Verwende eine QEMU-Installation, der du vertraust.",
+            var answer = DialogDesign.Show(dialog, "Startwerk erstellt eine temporäre Kopie des Sticks und startet sie mit QEMU ohne Netzwerk. Schließe das Testfenster, sobald du das Windows-Setup gesehen hast. Verwende eine QEMU-Installation, der du vertraust.",
                 "UEFI-Bootprobe", MessageBoxButton.OKCancel);
             if (answer != MessageBoxResult.OK) return;
 
@@ -223,7 +225,7 @@ public partial class MainWindow
                 {
                     if (!cancellation.IsCancellationRequested) status.Text = message;
                 }, cancellation.Token);
-                answer = MessageBox.Show(dialog, "War im virtuellen Testfenster das Windows-Setup zu sehen?\n\nJa: erreicht. Nein: nicht erreicht. Abbrechen: keine Beobachtung.",
+                answer = DialogDesign.Show(dialog, "War im virtuellen Testfenster das Windows-Setup zu sehen?\n\nJa: erreicht. Nein: nicht erreicht. Abbrechen: keine Beobachtung.",
                     "Beobachtung zur Bootprobe", MessageBoxButton.YesNoCancel);
                 string observed = answer switch
                 {

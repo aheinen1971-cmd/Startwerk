@@ -9,7 +9,7 @@ public partial class WebsiteWindow:Window
     WebsiteReport? currentReport;
     public WebsiteWindow(Window owner)
     {
-        InitializeComponent();Owner=owner;Resources.MergedDictionaries.Add(owner.Resources);
+        InitializeComponent();Owner=owner;DialogDesign.Apply(this,405);
         ShowReport(WebsiteSafety.Load(WebsiteMonitor.ReportPath));Loaded+=async(_,_)=>await Refresh(false);
     }
     void ShowReport(WebsiteReport? report)

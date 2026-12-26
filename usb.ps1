@@ -366,15 +366,18 @@ public static class StartwerkNative {
    // Windows installation ISOs need file extraction rather than raw writing.
   }
  }
- public static void WriteRaw(string path, int number, long capacity, int sector, string[] volumes, bool verify) {
+ public static bool WriteRaw(string path, int number, long capacity, int sector, string[] volumes, bool verify, string cancelEvent) {
   ValidateImage(path,capacity,sector);
+  using(var signal=EventWaitHandle.OpenExisting(cancelEvent))
   using(var src=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+   if(signal.WaitOne(0))return false;
    var handles=Lock(volumes);
    try {
     using(var disk=new FileStream(@"\\.\PhysicalDrive"+number,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite,1,FileOptions.WriteThrough)) {
      var b=new byte[4*1024*1024]; long remaining=src.Length; long done=0; int last=-1;
      var clock=Stopwatch.StartNew(); long reported=0;
      while(remaining>0) {
+      if(signal.WaitOne(0))return false;
       int n=(int)Math.Min(b.Length,remaining); int got=0;
       while(got<n) {int r=src.Read(b,got,n-got); if(r==0) throw new EndOfStreamException(); got+=r;}
       int padded=((n+sector-1)/sector)*sector; Array.Clear(b,n,padded-n); disk.Write(b,0,padded); remaining-=n; done+=n;
@@ -388,6 +391,7 @@ public static class StartwerkNative {
       disk.Position=0; src.Position=0; remaining=src.Length; var check=new byte[b.Length];
       clock.Restart(); reported=0;
       while(remaining>0) {
+      if(signal.WaitOne(0))return false;
        int n=(int)Math.Min(b.Length,remaining); int aligned=((n+sector-1)/sector)*sector;
        int got=0; while(got<aligned) {int r=disk.Read(check,got,aligned-got); if(r==0) throw new EndOfStreamException(); got+=r;}
        got=0; while(got<n) {int r=src.Read(b,got,n-got); if(r==0) throw new EndOfStreamException(); got+=r;}
@@ -396,6 +400,7 @@ public static class StartwerkNative {
        if(clock.ElapsedMilliseconds-reported>=1000 || remaining==0) { ReportCapacity(Console.WriteLine,"read",src.Length-remaining,src.Length,clock);reported=clock.ElapsedMilliseconds; }
       }
      }
+    return true;
     }
    } finally { foreach(var h in handles) h.Dispose(); }
   }
@@ -477,6 +482,16 @@ if ($SelfTest) {
         if (-not $rejected) { throw 'Multi-Boot auf 4Kn akzeptiert' }
         [StartwerkNative]::ValidateImage($testFile,8192,512)
         Write-Output 'PASS: Multi-Boot layout restricted to 512-byte logical sectors.'
+        $eventName='Local\Startwerk-Test-'+[guid]::NewGuid().ToString('N')
+        $signal=[Threading.EventWaitHandle]::new($true,[Threading.EventResetMode]::ManualReset,$eventName)
+        try {
+            if ([StartwerkNative]::WriteRaw($testFile,-1,8192,512,[string[]]@(),$true,$eventName)) {throw 'Abbruch des IMG-Auftrags ignoriert'}
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            if ([StartwerkNative]::TransferFile($testFile,'',0,4096,$clock,$eventName)) {throw 'Abbruch der Dateipruefung ignoriert'}
+            $signal.Reset() | Out-Null
+            if ([StartwerkNative]::TransferFile($testFile,'',0,4096,$clock,$eventName) -ne (Get-FileHash $testFile).Hash) {throw 'Lesetest fehlgeschlagen'}
+            Write-Output 'PASS: raw cancellation before device access, file cancellation and readback.'
+        } finally { $signal.Dispose() }
         $final=[StartwerkNative]::FinalPath($testFile)
         if ($final -notmatch '^\\\\\?\\[A-Za-z]:\\') { throw "Ungueltige Pfadaufloesung: $final" }
         $copy=$testFile+'.copy'
@@ -672,7 +687,8 @@ try {
         Write-Output ('STICKPASS_RAW '+(@{RawBytes=$sourceLock.Length;RawSha256=$rawDigest;Files=@()} | ConvertTo-Json -Compress))
         $disk = Get-CheckedDisk $request
         Write-Output 'USB-Ziel geprueft. Volumes werden gesperrt.'
-        [StartwerkNative]::WriteRaw($imagePath,$disk.Number,[long]$disk.Size,[int]$disk.LogicalSectorSize,$volumes,[bool]$request.Verify)
+        $complete=[StartwerkNative]::WriteRaw($imagePath,$disk.Number,[long]$disk.Size,[int]$disk.LogicalSectorSize,$volumes,[bool]$request.Verify,[string]$request.CancelEvent)
+        if (!$complete) { exit 2 }
         Write-Output 'Fertig. Stick vor dem Booten sicher entfernen und neu verbinden.'
     } else {
         if ([IO.Path]::GetExtension($imagePath) -ine '.iso') { throw 'Windows-Modus benoetigt eine Installations-ISO.' }
@@ -722,6 +738,8 @@ try {
         [StartwerkNative]::CheckAvailable($volumes)
         Write-Output "USB $($disk.Number): Partitionstabelle wird neu erstellt ..."
         $style = if ($bootMode -eq 'UEFI') { 'GPT' } else { 'MBR' }
+        $stopSignal=[Threading.EventWaitHandle]::OpenExisting([string]$request.CancelEvent)
+        try { if ($stopSignal.WaitOne(0)) { exit 2 } } finally { $stopSignal.Dispose() }
         Initialize-RestoredUsb $request $style
         $disk = Get-CheckedDisk $request
         if ($disk.PartitionStyle -ne $style) { throw 'USB-Partitionsstil stimmt nicht mit dem gewaehlten Startmodus ueberein.' }
@@ -753,7 +771,8 @@ try {
             $relative = $file.FullName.Substring($source.Length)
             $target = Join-Path $destination $relative
             [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
-            $digest=[StartwerkNative]::TransferFile($file.FullName,$target,$transferDone,$transferTotal,$transferClock)
+            $digest=[StartwerkNative]::TransferFile($file.FullName,$target,$transferDone,$transferTotal,$transferClock,[string]$request.CancelEvent)
+            if (!$digest) { exit 2 }
             $evidence.Add([pscustomobject]@{Path=$relative;Bytes=$file.Length;Sha256=$digest})
             $transferDone+=$file.Length
             $copied++
@@ -762,7 +781,8 @@ try {
         if ($large.Count -gt 0) {
             foreach ($file in $splitFiles) {
                 $relative='sources\'+$file.Name
-                $digest=[StartwerkNative]::TransferFile($file.FullName,(Join-Path $destination $relative),$transferDone,$transferTotal,$transferClock)
+                $digest=[StartwerkNative]::TransferFile($file.FullName,(Join-Path $destination $relative),$transferDone,$transferTotal,$transferClock,[string]$request.CancelEvent)
+            if (!$digest) { exit 2 }
                 $evidence.Add([pscustomobject]@{Path=$relative;Bytes=$file.Length;Sha256=$digest})
                 $transferDone+=$file.Length
             }
@@ -779,7 +799,8 @@ try {
             $transferTotal=[long](($evidence | Measure-Object Bytes -Sum).Sum)
             $transferClock.Restart()
             foreach ($entry in $evidence) {
-                $actual=[StartwerkNative]::TransferFile((Join-Path $destination $entry.Path),'',$transferDone,$transferTotal,$transferClock)
+                $actual=[StartwerkNative]::TransferFile((Join-Path $destination $entry.Path),'',$transferDone,$transferTotal,$transferClock,[string]$request.CancelEvent)
+            if (!$actual) { exit 2 }
                 if ($actual -cne $entry.Sha256) { throw "Datenpruefung fehlgeschlagen: $($entry.Path)" }
                 $transferDone+=$entry.Bytes
             }

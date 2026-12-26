@@ -9,7 +9,7 @@ public partial class UpdateWindow : Window
     bool working;
     public UpdateWindow(MainWindow owner)
     {
-        InitializeComponent();Owner=owner;parent=owner;Resources.MergedDictionaries.Add(owner.Resources);
+        InitializeComponent();Owner=owner;parent=owner;DialogDesign.Apply(this,515);
         settings=Updates.LoadSettings();Repository.Text=settings.Repository;AutoCheck.IsChecked=settings.AutoCheck;AutoInstall.IsChecked=settings.AutoInstall;
         VersionLabel.Text="Installiert: "+Updates.VersionText;Status.Text="Update-Kanal: GitHub Releases";
         Repository.TextChanged+=(_,_)=>{available=null;InstallButton.IsEnabled=false;};

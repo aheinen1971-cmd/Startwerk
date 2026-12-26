@@ -20,14 +20,14 @@ public partial class MainWindow
                 (selectedImage==null||(pc.Preset==0?selectedImage.Efi:selectedImage.Bios));
             if(canApply)
             {
-                if(MessageBox.Show(this,report+"\n\nStartmodus für die Windows-Erstellung übernehmen?","Dieser PC",MessageBoxButton.YesNo,MessageBoxImage.Information,MessageBoxResult.No)==MessageBoxResult.Yes)
+                if(DialogDesign.Show(this,report+"\n\nStartmodus für die Windows-Erstellung übernehmen?","Dieser PC",MessageBoxButton.YesNo,MessageBoxImage.Information,MessageBoxResult.No)==MessageBoxResult.Yes)
                 {
                     PcPreset.SelectedIndex=pc.Preset!.Value;
                     BootChoice.SelectedIndex=pc.Preset.Value;
                     AddLog("Startmodus für diesen PC übernommen: "+pc.Firmware);
                 }
             }
-            else MessageBox.Show(this,report+"\n\nAutomatische Übernahme nur im passenden Windows-Modus verfügbar.","Dieser PC");
+            else DialogDesign.Show(this,report+"\n\nAutomatische Übernahme nur im passenden Windows-Modus verfügbar.","Dieser PC");
             Status.Text="PC-Prüfung abgeschlossen";
         }
         catch(Exception ex){Status.Text="PC-Prüfung fehlgeschlagen";AddLog(ex.Message);}
@@ -40,7 +40,7 @@ public partial class MainWindow
         var dialog=new Window{Owner=this,Title="Startwerk · "+title,WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Width=620,SizeToContent=SizeToContent.Height,MaxHeight=SystemParameters.WorkArea.Height*.9,
             Background=Background,Foreground=Foreground,Content=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
-        dialog.Resources.MergedDictionaries.Add(Resources);
+        DialogDesign.Apply(dialog);
         body.Children.Add(new TextBlock{Text=title,FontSize=24,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,14)});
         return(dialog,body);
     }
@@ -53,19 +53,19 @@ public partial class MainWindow
         CancelCapacityButton.Content="Abbrechen";
         CancelCapacityButton.Visibility=Visibility.Visible;
         CancelCapacityButton.IsEnabled=true;
-        Status.Text=title+" läuft …";
+        Status.Text=title+" läuft …";TaskTitle.Text=title;SyncAction();
         try{await run(stop.Token);Status.Text=title+" abgeschlossen";}
         catch(OperationCanceledException){Status.Text=stop.IsCancellationRequested?"Abgebrochen":"Zeitüberschreitung beim Laden";}
         catch(Exception ex)
         {
             Status.Text=title+" fehlgeschlagen";
             AddLog(ErrorHelp.Describe(ex));
-            MessageBox.Show(this,ErrorHelp.Describe(ex),title,MessageBoxButton.OK,MessageBoxImage.Warning);
+            DialogDesign.Show(this,ErrorHelp.Describe(ex),title,MessageBoxButton.OK,MessageBoxImage.Warning);
         }
         finally
         {
             capacityCancellation=null;CancelCapacityButton.Visibility=Visibility.Collapsed;
-            CancelCapacityButton.Content="Test abbrechen";CancelCapacityButton.IsEnabled=true;SetBusy(false);
+            CancelCapacityButton.Content="Test abbrechen";CancelCapacityButton.IsEnabled=true;SetBusy(false);TaskTitle.Text=Status.Text;
         }
     }
 
@@ -77,7 +77,7 @@ public partial class MainWindow
         body.Children.Add(profile);
         var description=new TextBlock();
         body.Children.Add(description);
-        var list=new ListBox{Height=154,Margin=new Thickness(0,12,0,12),Background=Background,Foreground=Foreground};
+        var list=new ListBox{Height=154,Margin=new Thickness(0,12,0,12),Background=(System.Windows.Media.Brush)Resources["Card"],Foreground=Foreground,BorderBrush=(System.Windows.Media.Brush)Resources["Edge"]};
         body.Children.Add(list);
         var buttons=new WrapPanel();
         var add=new Button{Content="ISOs hinzufügen …"};
@@ -86,7 +86,7 @@ public partial class MainWindow
         var details=new TextBlock{Margin=new Thickness(0,14,0,12)};
         body.Children.Add(details);
         body.Children.Add(new TextBlock{Text="Nur vertrauenswürdige Original-ISOs verwenden. Das Abbild wird zuerst auf dem PC gespeichert. Ein USB-Stick mit 512-Byte-Logiksektoren wird erst nach gesonderter Bestätigung beschrieben.",Margin=new Thickness(0,0,0,16)});
-        var save=new Button{Content="Multi-Boot-Abbild speichern …",Background=StartButton.Background};
+        var save=new Button{Content="Multi-Boot-Abbild speichern …",Background=StartButton.Background,Foreground=System.Windows.Media.Brushes.White};
         body.Children.Add(save);
         string[] Paths()=>list.Items.Cast<string>().ToArray();
         void RefreshList()
@@ -147,7 +147,7 @@ public partial class MainWindow
         var target=Targets.SelectedItem as Target;
         var path=preparedImage?.Path??selectedImage?.Path;
         bool image=selectedImage is {Windows:false,Hybrid:true}&&File.Exists(path);
-        if(!image&&target==null){MessageBox.Show(this,"Wähle einen USB-Stick oder ein partitioniertes IMG- bzw. Linux-Abbild aus.","Virtueller Starttest");return;}
+        if(!image&&target==null){DialogDesign.Show(this,"Wähle einen USB-Stick oder ein partitioniertes IMG- bzw. Linux-Abbild aus.","Virtueller Starttest");return;}
         var (dialog,body)=FeatureDialog("Virtueller Starttest");
         var sources=new ComboBox{Margin=new Thickness(0,0,0,10)};
         if(image)sources.Items.Add("Abbild · "+Path.GetFileName(selectedImage!.Path));
@@ -168,7 +168,7 @@ public partial class MainWindow
         body.Children.Add(new TextBlock{Text="Fehlende Komponenten werden bei Bedarf heruntergeladen. QEMU benötigt gegebenenfalls eine Installation. Nur vertrauenswürdige Medien testen.",Margin=new Thickness(0,0,0,12)});
         var choose=new CheckBox{Content="Vorhandene QEMU-Anwendung auswählen",Foreground=Foreground,Margin=new Thickness(0,0,0,14)};
         body.Children.Add(choose);
-        var start=new Button{Content="Starttest ausführen",Background=StartButton.Background};
+        var start=new Button{Content="Starttest ausführen",Background=StartButton.Background,Foreground=System.Windows.Media.Brushes.White};
         body.Children.Add(start);start.Click+=(_,_)=>dialog.DialogResult=true;
         if(dialog.ShowDialog()!=true)return;
         var mode=(ProbeMode)profiles.SelectedIndex;
@@ -185,7 +185,7 @@ public partial class MainWindow
             if(fromFile)await BootProbe.RunImage(path!,tools.Qemu,tools.Firmware,mode,token);
             else await BootProbe.Run(target!,tools.Qemu,tools.Firmware,AddLog,token,mode);
             token.ThrowIfCancellationRequested();
-            var answer=MessageBox.Show(this,"War das erwartete Startmenü oder Setup sichtbar?","Beobachtung",MessageBoxButton.YesNoCancel);
+            var answer=DialogDesign.Show(this,"War das erwartete Startmenü oder Setup sichtbar?","Beobachtung",MessageBoxButton.YesNoCancel);
             AddLog($"{sources.SelectedItem} · {profiles.SelectedItem} · "+(answer==MessageBoxResult.Yes?"Start beobachtet":answer==MessageBoxResult.No?"Start nicht beobachtet":"Ergebnis offen"));
         });
     }

@@ -53,14 +53,16 @@ public static class Backend
         var stderr = process.StandardError.ReadToEndAsync(); string result = process.StandardOutput.ReadToEnd(); process.WaitForExit();
         if (process.ExitCode != 0) throw new IOException(stderr.GetAwaiter().GetResult()); return result;
     }
-    public static Task WriteUsb(string path, Target target, bool windows, bool verify, Action<string> log, string bootMode = "UEFI", bool windows11Compatibility=false, string? sourceOrigin=null, Action<CapacityProgress>? progress=null)
+    public static async Task WriteUsb(string path, Target target, bool windows, bool verify, Action<string> log, string bootMode = "UEFI", bool windows11Compatibility=false, string? sourceOrigin=null, Action<CapacityProgress>? progress=null,CancellationToken token=default)
     {
         if(windows11Compatibility&&!windows)throw new IOException("Windows-11-Kompatibilität ist nur im Windows-USB-Modus verfügbar.");
-        return RunEmbeddedUsb(false, new { Path = path, SourceOrigin=sourceOrigin, target.Number, target.UniqueId, target.Size, target.Serial, Windows = windows, Verify = verify, BootMode = windows ? bootMode : "Image", Windows11Compatibility=windows11Compatibility }, line =>
+        token.ThrowIfCancellationRequested();
+        bool complete=await RunCancelableUsb(name=>new { CancelEvent=name, Path = path, SourceOrigin=sourceOrigin, target.Number, target.UniqueId, target.Size, target.Serial, Windows = windows, Verify = verify, BootMode = windows ? bootMode : "Image", Windows11Compatibility=windows11Compatibility }, line =>
         {
             if (line.StartsWith(CapacityProgress.Prefix, StringComparison.Ordinal)) progress?.Invoke(CapacityProgress.Parse(line));
             else log(line);
-        });
+        },token);
+        if(!complete)throw new OperationCanceledException(token);
     }
     public static async Task RecheckUsb(Target target, StickEvidence evidence, Action<CapacityProgress> progress, Action<string> log, CancellationToken token)
     {

@@ -25,7 +25,7 @@ public partial class IsoDownloadWindow : Window
     string MicrosoftPage=>MicrosoftWizard.Page(WindowsArchitecture.SelectedIndex==1);
     public IsoDownloadWindow(Window owner,bool windows)
     {
-        InitializeComponent();Owner=owner;Resources.MergedDictionaries.Add(owner.Resources);
+        InitializeComponent();Owner=owner;DialogDesign.Apply(this,625);
         foreach(var item in LinuxCatalog.Items)Provider.Items.Add(item);
         Provider.SelectedIndex=windows?0:1;
         MicrosoftLink.TextChanged+=(_,_)=>UpdateDownloadButton();
@@ -36,7 +36,7 @@ public partial class IsoDownloadWindow : Window
     {
         available=null;DownloadButton.IsEnabled=false;Progress.Value=0;bool windows=Provider.SelectedIndex==0;
         WindowsOptions.Visibility=windows?Visibility.Visible:Visibility.Collapsed;BrowserBorder.Visibility=windows&&alternative?Visibility.Visible:Visibility.Hidden;WizardBorder.Visibility=windows&&!alternative?Visibility.Visible:Visibility.Collapsed;LinuxInfo.Visibility=windows?Visibility.Collapsed:Visibility.Visible;
-        FindButton.Visibility=windows?Visibility.Collapsed:Visibility.Visible;ReleaseInfo.Text="Oben auf „Aktuelle Version suchen“ klicken.";SourceInfo.Text="";
+        FindButton.Visibility=windows?Visibility.Collapsed:Visibility.Visible;ReleaseInfo.Text="Mit „Erneut prüfen“ nach der aktuellen Version suchen.";SourceInfo.Text="";
         var alternatives=LinuxCatalog.Alternatives.Where(x=>x.Provider==SelectedProvider).ToArray();AlternativeSource.ItemsSource=alternatives;AlternativeSource.SelectedIndex=alternatives.Length>0?0:-1;AlternativeSources.Visibility=!windows&&alternatives.Length>0?Visibility.Visible:Visibility.Collapsed;
         Description.Text=windows?"Windows, Architektur, Edition und Sprache auswählen. Der Assistent verwendet das öffentliche Microsoft-Formular. Die Microsoft-Seite bleibt als Alternative erhalten.":SelectedDistro!.Edition+" · Die Quelle wird automatisch geprüft.";
         Status.Text=windows?"Microsoft-Auswahl öffnen …":"Bereit für die Versionssuche";

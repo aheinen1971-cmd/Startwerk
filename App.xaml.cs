@@ -28,9 +28,10 @@ public partial class App : Application
             base.OnStartup(e);
             try
             {
+                ShutdownMode=ShutdownMode.OnExplicitShutdown;
                 await Task.Run(()=>Updates.ApplyUsingCache(e.Args[1],Updates.Cache,confirmRestore:version=>Dispatcher.Invoke(()=>
                 {
-                    if(MessageBox.Show($"Auf Startwerk {version} zurückgehen? Ältere Versionen können behobene Fehler enthalten. Die automatische Installation wird ausgeschaltet, bis du sie unter Updates wieder einschaltest.","Geprüfte Sicherung wiederherstellen",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return false;
+                    if(DialogDesign.Show($"Auf Startwerk {version} zurückgehen? Ältere Versionen können behobene Fehler enthalten. Die automatische Installation wird ausgeschaltet, bis du sie unter Updates wieder einschaltest.","Geprüfte Sicherung wiederherstellen",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return false;
                     var settings=Updates.LoadSettings();
                     settings.AutoInstall=false;
                     Updates.SaveSettings(settings);
@@ -38,7 +39,7 @@ public partial class App : Application
                 })));
                 Shutdown(0);
             }
-            catch(Exception ex){MessageBox.Show(ex.Message,"Startwerk-Update fehlgeschlagen",MessageBoxButton.OK,MessageBoxImage.Error);Shutdown(1);}
+            catch(Exception ex){DialogDesign.Show(ex.Message,"Startwerk-Update fehlgeschlagen",MessageBoxButton.OK,MessageBoxImage.Error);Shutdown(1);}
             return;
         }
         if(e.Args.Length>=2 && e.Args[0]=="--usb-selftest")
@@ -57,6 +58,7 @@ public partial class App : Application
                 messages.Add("PASS: Update history available and restore hidden until verification.");
                 if(owner.FeaturePanel.Children.Count!=3)throw new IOException("Neue Werkzeuge fehlen.");
                 messages.Add("PASS: Multi-Boot, Starttest und PC-Prüfung im Hauptfenster geladen.");
+                owner.TestDashboard(messages.Add);
                 await Backend.TestEmbeddedUsb(messages.Add);
                 bool rejected=false;
                 try { await Backend.WriteUsb("",new Target("test","Invalid",-1,"invalid",1,"invalid"),false,true,messages.Add); }
@@ -73,6 +75,7 @@ public partial class App : Application
             var window = new MainWindow(); MainWindow = window; window.Show();
             await Task.Delay(2500); window.UpdateLayout();
             Window target=window;
+            if(e.Args.Length>=3){window.PreviewDashboard(e.Args[2]);await Task.Delay(350);window.UpdateLayout();}
             if(e.Args.Length>=3 && e.Args[2]=="linux") {((System.Windows.Controls.RadioButton)window.FindName("RawMode")).IsChecked=true;await Task.Delay(1000);window.UpdateLayout();}
             var bitmap = new RenderTargetBitmap((int)target.ActualWidth, (int)target.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(target); var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));

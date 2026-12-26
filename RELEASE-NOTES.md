@@ -1,6 +1,10 @@
-Startwerk 0.8.0
+Startwerk 0.9.0
 
-- Unter „Multi-Boot erstellen“ kannst du Windows und Linux Mint für UEFI x64 auf einem Stick kombinieren. Startwerk übernimmt die EFI-Dateien aus den Original-ISOs und teilt große Windows-Installationsdateien für FAT32 auf.
-- Im Startmenü ist der Mint-Kompatibilitätsmodus vorausgewählt. Bestätige mit Eingabe. In virtuellen Tests erreichte Mint 22 damit den Desktop mit und ohne Secure Boot. Windows 11 erreichte mit Secure Boot die Sprachauswahl. Der normale Mint-Eintrag blieb in der Testumgebung hängen. Auf echter Hardware hängt der Start unter anderem von den hinterlegten Schlüsseln ab.
-- Für BIOS und weitere ISO-Kombinationen steht das Ventoy-Profil zur Verfügung. Secure Boot kann Ventoy blockieren. Bestehende Sticks bleiben beim Programmupdate unverändert. Um das neue UEFI-Profil zu verwenden, erstelle das Abbild neu und sichere deine Daten vor dem Schreiben auf USB.
-- Mit dem virtuellen Starttest kannst du Abbilder und USB-Kopien in QEMU prüfen. Die PC-Prüfung schlägt passende Windows-Starteinstellungen vor.
+- Die neue Übersicht zeigt die aktuelle USB-Aufgabe, Fortschritt, Geschwindigkeit und geschätzte Restzeit. Beim Erstellen gelten Fortschritt und Restzeit jeweils für die aktuelle Schreib- oder Prüfphase.
+- Über die Seitenleiste erreichst du Downloads, Multi-Boot, Starttests und Stick-Prüfung. Updates, Stickpässe und PC-Prüfung findest du unter Einstellungen.
+- Die ISO-Bibliothek zeigt lokale Dateien vom Desktop und aus Downloads. „Geprüft“ kennzeichnet eine in dieser Sitzung bestätigte Prüfsumme.
+- Helles und dunkles Design für das Hauptfenster und die Startwerk-Dialoge. Die Auswahl wird gespeichert.
+- USB-Schreibvorgänge können abgebrochen werden. Warte auf die Freigabe des Sticks. Ein abgebrochener Schreibvorgang kann einen unvollständigen Stick hinterlassen.
+- Die Webseitenanzeige weist auf fällige Prüfungen hin.
+
+Das Programmupdate verändert keine vorhandenen USB-Sticks.
