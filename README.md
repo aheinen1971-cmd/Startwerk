@@ -1,5 +1,12 @@
 # Startwerk
 
+## Version 1.0.0
+
+- Unter USB-Werkzeuge öffnet Express die Auswahl von Datei und Ziel. Die Boot-Ampel beurteilt den aktuellen Rechner. Gelb bedeutet, dass mindestens eine Voraussetzung offen ist. Ein Start auf einem anderen PC ist damit nicht garantiert.
+- Klonen und Wiederherstellen setzen identische Byte- und logische Sektorgrößen voraus. Das Systemlaufwerk benötigt Platz für die gesamte Zwischenkopie. Für ein Backup reserviere die doppelte Stickgröße plus 512 MiB. SWB1 enthält auch freie Bereiche und ist unverschlüsselt. SHA-256 erkennt Datenfehler, bestätigt aber nicht die Herkunft. Nur eigene vertrauenswürdige Sicherungen verwenden.
+- Rescue nutzt eigene bootfähige ISO-Dateien. Mehrere ISOs werden mit Ventoy kombiniert. Die Aufgabenauswahl installiert keine zusätzlichen Werkzeuge. Vor dem Einsatz das Startmenü und die einzelnen ISOs testen.
+- Beim ersten Öffnen oder unter Einstellungen lässt sich der Wächter einschalten. Eine Windows-Aufgabe prüft unter dem angemeldeten Benutzer alle sechs Stunden die Anbieter, Versionsangaben für Windows 11, Debian, Ubuntu und Mint, die letzte Startwerk-Veröffentlichung und den jüngsten öffentlichen GitHub-Sicherheitshinweis. Sie zählt ältere Teildateien in Downloads und dem Update-Ordner. Der Bericht ist unter Einstellungen verfügbar. Ausschalten entfernt die Aufgabe und das lokale Prüfskript. Nach einem Versionswechsel bei Bedarf die Einstellungen erneut speichern, um das Prüfskript zu aktualisieren.
+
 Startwerk ist die eigenständige USB-Version von Brennwerk. Der bisherige Brennwerk-Stand bleibt separat als Sicherung erhalten.
 
 - Windows-Installations-USB: UEFI, BIOS oder BIOS + UEFI, soweit das gewählte Windows-Abbild dies unterstützt.

@@ -51,6 +51,7 @@ if(args.Contains("--pc"))Console.WriteLine(PcProfile.Read().Report());
 var tmp=Directory.CreateTempSubdirectory("Startwerk-Multi-Test-");
 try
 {
+    OneTests.Run(tmp.FullName,Check,Reject);
     await ExtraChecks.Run(tmp.FullName,Check,Reject);
     var a=Path.Combine(tmp.FullName,"a.iso");var b=Path.Combine(tmp.FullName,"b.iso");
     var output=Path.Combine(tmp.FullName,"test.img");

@@ -121,6 +121,7 @@ public partial class MainWindow : Window
             }
             try
             {
+                if(!Environment.GetCommandLineArgs().Contains("--dialogs"))FirstSetup();
                 var notice=await Task.Run(()=>Updates.Notice(Updates.Cache,Environment.ProcessPath!,Updates.LoadSettings().Repository));
                 if(notice!=null){Notify("Update",notice);AddLog(notice);AppVersion.Text=notice;AppVersion.TextWrapping=TextWrapping.Wrap;}
             }
@@ -243,18 +244,31 @@ public partial class MainWindow : Window
         string writePath=preparedImage?.Path??path;
         if(!File.Exists(path)){DialogDesign.Show(this,"Bitte zuerst eine gültige ISO- oder IMG-Datei auswählen.");return;}
         if(Targets.SelectedItem is not Target target){DialogDesign.Show(this,"Bitte einen USB-Stick auswählen.");return;}
-        UsbPlan plan;
+        UsbPlan plan; Signal signal; string checkedDigest;
+        using var preflight=new CancellationTokenSource();
+        capacityCancellation=preflight;CancelCapacityButton.Visibility=Visibility.Visible;CancelCapacityButton.IsEnabled=true;CancelCapacityButton.Content="Abbrechen";
         SetBusy(true);
         try
         {
             var image=(await UsbImages.Inspect(writePath)) with { Path=path };
             if(image.Windows!=win)throw new IOException("Der Abbildtyp passt nicht mehr zum gewählten Modus. Bitte die Quelle erneut auswählen.");
             plan=UsbPlan.Create(image,win?SelectedBoot:"Image",Windows11Compatibility.IsChecked==true);
-            if(image.Bytes>target.Size)throw new IOException("Das Abbild ist größer als der ausgewählte USB-Datenträger.");
+            if(image.Bytes>target.Size)throw new IOException("Boot-Ampel Rot · USB-Ziel zu klein.");
+            Status.Text="Boot-Ampel · PC und Prüfsumme prüfen …";
+            var reference=selectedManualHash??selectedDownload?.Sha256??"";
+            await using var checkStream=File.OpenRead(path);
+            checkedDigest=Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(checkStream,preflight.Token));
+            bool matches=checkedDigest.Equals(reference,StringComparison.OrdinalIgnoreCase);
+            if(reference.Length>0&&!matches)throw new IOException("Boot-Ampel Rot · SHA-256 stimmt nicht überein.");
+            PcProfile pc;
+            try{pc=await Task.Run(PcProfile.Read);}catch{pc=new("Unbekannt","Unbekannt","Unbekannt",0,"","");}
+            signal=Signal.Rate(image,target.Size,pc,plan.BootMode,matches&&(selectedManualHash!=null||selectedDownload?.PublisherHashVerified==true));
         }
+        catch(OperationCanceledException){Status.Text="Prüfung abgebrochen";return;}
         catch(Exception ex){Status.Text="USB-Auftrag nicht gestartet";DialogDesign.Show(this,ErrorHelp.Describe(ex),"USB-Auftrag nicht gestartet");return;}
-        finally{SetBusy(false);Progress.IsIndeterminate=false;}
-        if(!ConfirmUsb(target,plan.Summary(target,verify),"Löschen und schreiben"))return;
+        finally{capacityCancellation=null;CancelCapacityButton.Visibility=Visibility.Collapsed;CancelCapacityButton.Content="Test abbrechen";SetBusy(false);Progress.IsIndeterminate=false;}
+        if(preflight.IsCancellationRequested){Status.Text="Prüfung abgebrochen";return;}
+        if(!ConfirmUsb(target,plan.Summary(target,verify),"Löschen und schreiben",signal))return;
         using var stop=new CancellationTokenSource();
         capacityCancellation=stop;writing=true;SetBusy(true);
         CancelCapacityButton.Content="Abbrechen";CancelCapacityButton.Visibility=Visibility.Visible;CancelCapacityButton.IsEnabled=true;
@@ -264,6 +278,7 @@ public partial class MainWindow : Window
             TaskTitle.Text="Quelle wird geprüft";Status.Text="SHA-256 für den Stickpass wird berechnet …";
             await using var original=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,1024*1024,true);
             string digest=Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(original,stop.Token));
+            if(digest!=checkedDigest)throw new IOException("Das Abbild wurde seit der Boot-Prüfung verändert.");
             InvalidateStickPass(target);
             bool? efi=null;
             var evidence=new StickEvidence();
@@ -297,12 +312,13 @@ public partial class MainWindow : Window
         }
     }
 
-    bool ConfirmUsb(Target target, string summary, string action)
+    bool ConfirmUsb(Target target, string summary, string action,Signal? signal=null)
     {
         var dialog = new Window { Owner = this, Title = "USB-Auftrag prüfen und Ziel löschen", Width = 650, SizeToContent=SizeToContent.Height, MaxHeight=700, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var panel = new StackPanel { Margin = new Thickness(24) };
         DialogDesign.Apply(dialog);
         panel.Children.Add(new TextBlock{Text="Daten auf dem Ziel werden gelöscht",FontSize=23,FontWeight=FontWeights.SemiBold,Margin=new(0,0,0,14)});
+        if(signal!=null)panel.Children.Add(new TextBlock{Text="●  Boot-Ampel "+signal.Color+" · "+signal.Text,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,12),Foreground=signal.Color=="Grün"?(light?System.Windows.Media.Brushes.DarkGreen:System.Windows.Media.Brushes.LightGreen):(light?System.Windows.Media.Brushes.SaddleBrown:System.Windows.Media.Brushes.Gold)});
         panel.Children.Add(new TextBlock { Text = summary+$"\n\nZum Bestätigen eingeben: LÖSCHEN {target.Number}", TextWrapping = TextWrapping.Wrap });
         var input = new TextBox { Margin = new Thickness(0, 16, 0, 16) }; panel.Children.Add(input);
         var button = new Button { Content = action, IsEnabled = false, Background=System.Windows.Media.Brushes.Firebrick,Foreground=System.Windows.Media.Brushes.White };

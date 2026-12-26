@@ -53,11 +53,11 @@ public static class Backend
         var stderr = process.StandardError.ReadToEndAsync(); string result = process.StandardOutput.ReadToEnd(); process.WaitForExit();
         if (process.ExitCode != 0) throw new IOException(stderr.GetAwaiter().GetResult()); return result;
     }
-    public static async Task WriteUsb(string path, Target target, bool windows, bool verify, Action<string> log, string bootMode = "UEFI", bool windows11Compatibility=false, string? sourceOrigin=null, Action<CapacityProgress>? progress=null,CancellationToken token=default)
+    public static async Task WriteUsb(string path, Target target, bool windows, bool verify, Action<string> log, string bootMode = "UEFI", bool windows11Compatibility=false, string? sourceOrigin=null, Action<CapacityProgress>? progress=null,CancellationToken token=default,string? exactHash=null,int exactSector=0)
     {
         if(windows11Compatibility&&!windows)throw new IOException("Windows-11-Kompatibilität ist nur im Windows-USB-Modus verfügbar.");
         token.ThrowIfCancellationRequested();
-        bool complete=await RunCancelableUsb(name=>new { CancelEvent=name, Path = path, SourceOrigin=sourceOrigin, target.Number, target.UniqueId, target.Size, target.Serial, Windows = windows, Verify = verify, BootMode = windows ? bootMode : "Image", Windows11Compatibility=windows11Compatibility }, line =>
+        bool complete=await RunCancelableUsb(name=>new { CancelEvent=name, Path = path, ExactHash=exactHash, ExactSector=exactSector, SourceOrigin=sourceOrigin, target.Number, target.UniqueId, target.Size, target.Serial, Windows = windows, Verify = verify, BootMode = windows ? bootMode : "Image", Windows11Compatibility=windows11Compatibility }, line =>
         {
             if (line.StartsWith(CapacityProgress.Prefix, StringComparison.Ordinal)) progress?.Invoke(CapacityProgress.Parse(line));
             else log(line);

@@ -248,7 +248,7 @@ public static class StartwerkNative {
   }
  }
  public static bool CopyForProbe(int number, long capacity, int sector, string[] volumes, string destination, string cancelEvent) {
-  if(sector!=512 || capacity<=0 || capacity%sector!=0) throw new IOException("Die Bootprobe erfordert einen USB-Datentraeger mit logischen 512-Byte-Sektoren.");
+  if((sector!=512 && sector!=4096) || capacity<=0 || capacity%sector!=0) throw new IOException("Ungueltige USB-Sektoren.");
   using(var signal=EventWaitHandle.OpenExisting(cancelEvent)) {
    if(signal.WaitOne(0)) return false;
    var handles=Lock(volumes,false);
@@ -366,14 +366,33 @@ public static class StartwerkNative {
    // Windows installation ISOs need file extraction rather than raw writing.
   }
  }
- public static bool WriteRaw(string path, int number, long capacity, int sector, string[] volumes, bool verify, string cancelEvent) {
-  ValidateImage(path,capacity,sector);
+ public static bool WriteRaw(string path, int number, long capacity, int sector, string[] volumes, bool verify, string cancelEvent, bool exact) {
+  if (!exact) ValidateImage(path,capacity,sector);
+  else if (!verify || new FileInfo(path).Length != capacity || (sector!=512 && sector!=4096) || capacity%sector!=0) throw new IOException("Ungültige Kopie");
   using(var signal=EventWaitHandle.OpenExisting(cancelEvent))
   using(var src=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)) {
    if(signal.WaitOne(0))return false;
    var handles=Lock(volumes);
    try {
     using(var disk=new FileStream(@"\\.\PhysicalDrive"+number,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite,1,FileOptions.WriteThrough)) {
+     return TransferRaw(src,disk,sector,verify,signal);
+    }
+   } finally { foreach(var h in handles) h.Dispose(); }
+  }
+ }
+ public static bool TestRaw(int sector) {
+  byte[] input=new byte[4*1024*1024+sector];
+  new Random(7).NextBytes(input);
+  using(var signal=new EventWaitHandle(false,EventResetMode.ManualReset))
+  using(var src=new MemoryStream(input))
+  using(var disk=new MemoryStream()) {
+   if(!TransferRaw(src,disk,sector,true,signal) || disk.Length!=input.Length) return false;
+   byte[] output=disk.ToArray();
+   for(int i=0;i<output.Length;i++) if(output[i]!=input[i]) return false;
+   return true;
+  }
+ }
+ static bool TransferRaw(Stream src,Stream disk,int sector,bool verify,EventWaitHandle signal) {
      var b=new byte[4*1024*1024]; long remaining=src.Length; long done=0; int last=-1;
      var clock=Stopwatch.StartNew(); long reported=0;
      while(remaining>0) {
@@ -384,7 +403,7 @@ public static class StartwerkNative {
       int percent=(int)(done*100/src.Length); if(percent/5!=last) { Console.WriteLine("Schreiben: "+percent+" %"); last=percent/5; }
       if(clock.ElapsedMilliseconds-reported>=1000 && remaining>0) { ReportCapacity(Console.WriteLine,"write",done,src.Length,clock);reported=clock.ElapsedMilliseconds; }
      }
-     disk.Flush(true);
+     if(disk is FileStream)((FileStream)disk).Flush(true);else disk.Flush();
      ReportCapacity(Console.WriteLine,"write",done,src.Length,clock);
      if(verify) {
       Console.WriteLine("USB-Abbild wird zurueckgelesen und verglichen ...");
@@ -401,14 +420,15 @@ public static class StartwerkNative {
       }
      }
     return true;
-    }
-   } finally { foreach(var h in handles) h.Dispose(); }
-  }
  }
 }
 '@
 
 if ($SelfTest) {
+    foreach($sector in 512,4096){
+        if(![StartwerkNative]::TestRaw($sector)){throw 'Sektorkopie fehlgeschlagen'}
+        Write-Output "PASS: raw memory copy and verification $sector"
+    }
     foreach ($name in @('Get-FileHash','Get-WindowsImage','Get-Disk')) { if (-not (Get-Command $name -ErrorAction Stop)) { throw "Windows-Modul fehlt: $name" } }
     $bootChecks = 0
     foreach ($efi in @($false,$true)) {
@@ -485,7 +505,7 @@ if ($SelfTest) {
         $eventName='Local\Startwerk-Test-'+[guid]::NewGuid().ToString('N')
         $signal=[Threading.EventWaitHandle]::new($true,[Threading.EventResetMode]::ManualReset,$eventName)
         try {
-            if ([StartwerkNative]::WriteRaw($testFile,-1,8192,512,[string[]]@(),$true,$eventName)) {throw 'Abbruch des IMG-Auftrags ignoriert'}
+            if ([StartwerkNative]::WriteRaw($testFile,-1,8192,512,[string[]]@(),$true,$eventName,$false)) {throw 'Abbruch des IMG-Auftrags ignoriert'}
             $clock=[Diagnostics.Stopwatch]::StartNew()
             if ([StartwerkNative]::TransferFile($testFile,'',0,4096,$clock,$eventName)) {throw 'Abbruch der Dateipruefung ignoriert'}
             $signal.Reset() | Out-Null
@@ -682,12 +702,16 @@ try {
     if ($sourceLock.Length -eq 0) { throw 'Das Abbild ist leer.' }
     $volumes = [string[]]@(Get-Volumes $disk.Number)
     if (-not $request.Windows) {
-        [StartwerkNative]::ValidateImage($imagePath,[long]$disk.Size,[int]$disk.LogicalSectorSize)
+        $exact=[bool]$request.ExactHash
+        if ($exact) {
+            if (!$request.Verify -or $sourceLock.Length -ne $disk.Size -or $disk.LogicalSectorSize -ne $request.ExactSector) {throw 'Zielgeometrie stimmt nicht überein.'}
+        } else { [StartwerkNative]::ValidateImage($imagePath,[long]$disk.Size,[int]$disk.LogicalSectorSize) }
         $rawDigest=(Get-FileHash -LiteralPath $imagePath -Algorithm SHA256).Hash
+        if ($exact -and $rawDigest -ne $request.ExactHash) {throw 'Kopie hat sich verändert.'}
         Write-Output ('STICKPASS_RAW '+(@{RawBytes=$sourceLock.Length;RawSha256=$rawDigest;Files=@()} | ConvertTo-Json -Compress))
         $disk = Get-CheckedDisk $request
         Write-Output 'USB-Ziel geprueft. Volumes werden gesperrt.'
-        $complete=[StartwerkNative]::WriteRaw($imagePath,$disk.Number,[long]$disk.Size,[int]$disk.LogicalSectorSize,$volumes,[bool]$request.Verify,[string]$request.CancelEvent)
+        $complete=[StartwerkNative]::WriteRaw($imagePath,$disk.Number,[long]$disk.Size,[int]$disk.LogicalSectorSize,$volumes,[bool]$request.Verify,[string]$request.CancelEvent,$exact)
         if (!$complete) { exit 2 }
         Write-Output 'Fertig. Stick vor dem Booten sicher entfernen und neu verbinden.'
     } else {

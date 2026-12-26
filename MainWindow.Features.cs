@@ -55,7 +55,7 @@ public partial class MainWindow
         CancelCapacityButton.IsEnabled=true;
         Status.Text=title+" läuft …";TaskTitle.Text=title;SyncAction();
         try{await run(stop.Token);Status.Text=title+" abgeschlossen";}
-        catch(OperationCanceledException){Status.Text=stop.IsCancellationRequested?"Abgebrochen":"Zeitüberschreitung beim Laden";}
+        catch(OperationCanceledException ex){Status.Text=(stop.IsCancellationRequested||ex.CancellationToken.IsCancellationRequested)?"Abgebrochen":"Zeitüberschreitung beim Laden";}
         catch(Exception ex)
         {
             Status.Text=title+" fehlgeschlagen";
@@ -121,9 +121,13 @@ public partial class MainWindow
         RefreshList();
         if(dialog.ShowDialog()!=true||destination==null)return;
         string[] paths=Paths();
+        await BuildMedia(paths,destination,profile.SelectedIndex==0);
+    }
+    async Task BuildMedia(string[] paths,string destination,bool native)
+    {
         bool complete=false;
         await FeatureTask("Multi-Boot",async token=>{
-            if(profile.SelectedIndex==0)
+            if(native)
             {
                 await Task.Run(()=>NativeUefi.Create(paths,destination,AddLog,token),token);
                 complete=true;

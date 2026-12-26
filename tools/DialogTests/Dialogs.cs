@@ -137,6 +137,16 @@ public partial class MainWindow
             Inspect("Meldungen",()=>OpenNotices(this,new()));
             Inspect("Diagnose",()=>OpenDiagnostics(this,new()));
             Inspect("Bibliothek",()=>OpenLibrary(this,new()));
+            Require(!WatchScript().Contains("#CATALOG")&&WatchScript().Contains("linuxmint.com"),"Watch catalog");
+            File.WriteAllText(Path.Combine(output,"WatcherTest.ps1"),WatchScript());
+            Inspect("Setup",Setup);
+            Inspect("Werkzeuge",()=>Workshop(this,new()));
+            Inspect("Express",Express);
+            Inspect("Rescue",Rescue);
+            Inspect("Klon",()=>Transfer("USB klonen"));
+            Inspect("Backup",()=>Transfer("USB sichern"));
+            Inspect("Restore",()=>Transfer("Sicherung wiederherstellen"));
+            Inspect("Ampel",()=>ConfirmUsb(device,"Test","Prüfen",new Signal("Gelb","UEFI · Erfolg nicht bestätigt")));
             Inspect("Update",()=>new UpdateWindow(this).ShowDialog());
             Inspect("Windows",()=>new IsoDownloadWindow(this,true).ShowDialog());
             Inspect("Linux",()=>new IsoDownloadWindow(this,false).ShowDialog());

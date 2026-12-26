@@ -21,7 +21,7 @@ internal static class UsbDiagnostics
            s.Free<192*Block||s.Health!="Healthy"||s.Status!="Online"))
             throw new IOException("Der Benchmark braucht ein gesundes, eingebundenes USB-Volume mit mindestens 192 MiB frei.");
     }
-    static UsbSnapshot Snapshot(Target device,bool benchmark)
+    internal static UsbSnapshot Snapshot(Target device,bool benchmark)
     {
         if(device.Number<0)throw new IOException("USB-Ziel fehlt.");
         string data=Backend.RunPs("$d=Get-Disk -Number "+device.Number+@"

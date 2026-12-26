@@ -29,6 +29,7 @@
     <Button x:Name="HomeNav" Style="{StaticResource Nav}" Tag="&#xE80F;" Content="Übersicht" Click="SwitchPage"/>
     <Button x:Name="UsbNav" Style="{StaticResource Nav}" Tag="&#xE88E;" Content="USB-Stick erstellen" Click="SwitchPage"/>
     <Button x:Name="LibraryNav" Style="{StaticResource Nav}" Tag="&#xE8F1;" Content="ISO-Bibliothek" Click="OpenLibrary"/>
+    <Button Style="{StaticResource Nav}" Tag="&#xE90F;" Content="USB-Werkzeuge" Click="Workshop"/>
     <Button x:Name="IsoNav" Style="{StaticResource Nav}" Tag="&#xE896;" Content="ISO herunterladen" Click="GetIso"/>
     <StackPanel x:Name="FeaturePanel">
      <Button x:Name="MultiNav" Style="{StaticResource Nav}" Tag="&#xE81E;" Content="Multi-Boot" Click="CreateMulti"/>
@@ -107,6 +108,7 @@
  </Border>
  </Grid></ScrollViewer>
  <StackPanel x:Name="Preferences" Visibility="Collapsed" Margin="8,22">
+    <Button Content="Einrichtung und Wächter" Click="ShowSetup"/>
  <TextBlock Text="Einstellungen" Style="{StaticResource Section}"/>
  <Border Style="{StaticResource Panel}"><StackPanel>
  <Button x:Name="UpdateButton" Style="{StaticResource Nav}" Tag="&#xE895;" Content="Updates" Click="OpenUpdates"/>

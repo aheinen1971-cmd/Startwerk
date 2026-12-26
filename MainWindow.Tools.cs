@@ -160,7 +160,7 @@ public partial class MainWindow
             var (digest, matches) = await Backend.CheckFileHash(fileName, expected);
             if(matches.HasValue)MarkVerified(fileName,matches.Value);
             if (matches.HasValue && string.Equals(fileName, ImagePath.Text, StringComparison.OrdinalIgnoreCase))
-                selectedManualHash = matches.Value ? digest : null;
+                selectedManualHash = matches.Value ? digest : expected.Trim();
             Status.Text = matches switch
             {
                 true => "Prüfsumme stimmt überein",
