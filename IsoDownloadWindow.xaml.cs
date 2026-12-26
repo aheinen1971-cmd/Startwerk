@@ -243,12 +243,17 @@ public partial class IsoDownloadWindow : Window
         cancellation=new CancellationTokenSource();Status.Text="ISO wird heruntergeladen …";
         try
         {
+            if(MirrorChoice.Candidates(source).Length>1){
+                Status.Text="Vergleiche geprüfte Server …";
+                source=await MirrorChoice.Best(source,AddLog,cancellation.Token);
+                Status.Text="ISO wird heruntergeladen …";
+            }
             AddLog("Quelle: "+source.Url.GetLeftPart(UriPartial.Path));
             Result=await IsoDownloads.Download(source,dialog.FileName,AddLog,p=>Dispatcher.Invoke(()=>{Progress.IsIndeterminate=false;Progress.Value=p;}),cancellation.Token);
             SetWorking(false);DialogResult=true;
         }
         catch(OperationCanceledException){Status.Text="Download abgebrochen; unvollständige Datei verworfen.";}
-        catch(Exception ex){Status.Text="ISO nicht übernommen";AddLog(ErrorHelp.Describe(ex));}
+        catch(Exception ex){(Owner as MainWindow)?.Notify("Fehler","ISO-Download fehlgeschlagen.");Status.Text="ISO nicht übernommen";AddLog(ErrorHelp.Describe(ex));}
         finally{cancellation.Dispose();cancellation=null;SetWorking(false);}
     }
     async void OpenMicrosoft(object sender,RoutedEventArgs e)

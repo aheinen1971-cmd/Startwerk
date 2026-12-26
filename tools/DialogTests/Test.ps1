@@ -17,6 +17,7 @@ Set-TestFixture 'MainWindow.Assistant.cs' 'dialog.Loaded+=async(_,_)=>await Run(
 Set-TestFixture 'MainWindow.StickPass.cs' 'history=passHistory.Load();' 'history=[];'
 Set-TestFixture 'IsoDownloadWindow.xaml.cs' 'if(windows)await EnsureMicrosoft();else await FindLinux();' 'await Task.CompletedTask;'
 Set-TestFixture 'WebsiteWindow.xaml.cs' 'Loaded+=async(_,_)=>await Refresh(false);' ''
+Set-TestFixture 'MainWindow.Extras.cs' 'Reset();dialog.ShowDialog();' 'Reset();for(int i=0;i<128;i++)Draw(new UsbRate(i>=64,(i>=64?110:52)+9*Math.Sin(i*.24),100));status.Text="Simulation · 64 MiB Vergleichsdaten";dialog.ShowDialog();'
 dotnet build "$temp/Startwerk.csproj" -c Release
 if($LASTEXITCODE){throw "Build failed"}
 dotnet "$temp/bin/Release/net10.0-windows/Startwerk.dll" --dialogs $out

@@ -43,6 +43,9 @@ public partial class MainWindow
                         Require(w.ActualWidth>300&&w.ActualHeight>=150,"Size "+key);
                         var buttons=Children<Button>(w).ToArray();
                         var inputs=Children<TextBox>(w).ToArray();
+                        if(name=="Bibliothek"){
+                            Require(!buttons.Single(b=>Equals(b.Content,"Abbild verwenden")).IsEnabled,"No action without selection");
+                        }
                         if(name=="Loeschen"){
                             var action=buttons.Single(b=>Equals(b.Content,"Löschen und schreiben"));
                             var input=inputs.Single();
@@ -98,6 +101,20 @@ public partial class MainWindow
                         bitmap.Render(w);
                         var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bitmap));
                         using(var file=File.Create(Path.Combine(output,key+".png")))png.Save(file);
+                        if(name=="Diagnose"){
+                            var chart=Children<Canvas>(w).Single(x=>x.Children.Count==128);
+                            Require(chart.Children.Count==128,"Graph samples");
+                            var selector=Children<ComboBox>(w).Single();
+                            selector.SelectedIndex=-1;
+                            Require(!buttons.Single(b=>Equals(b.Content,"Benchmark")).IsEnabled,"No benchmark without device");
+                            Require(!buttons.Single(b=>Equals(b.Content,"Gesundheitscheck")).IsEnabled,"No read without device");
+                            selector.SelectedIndex=0;
+                            Require(buttons.Single(b=>Equals(b.Content,"Benchmark")).IsEnabled,"Enable selected benchmark");
+                        }
+                        if(name=="Meldungen"){
+                            buttons.Single(b=>Equals(b.Content,"Alle als gelesen markieren")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            Require(notices.Unread==0,"Mark notifications read");
+                        }
                         done=true;
                         if(name=="Frage"||name=="Loeschen"||name=="Pruefsumme"){
                             var keyEvent=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(w),0,Key.Escape){RoutedEvent=Keyboard.KeyDownEvent};
@@ -116,6 +133,10 @@ public partial class MainWindow
                 report.Add("PASS "+key);
                 File.WriteAllLines(Path.Combine(output,"Dialoge.txt"),report);
             }
+            Notify("USB","Testmeldung · Stick geprüft");
+            Inspect("Meldungen",()=>OpenNotices(this,new()));
+            Inspect("Diagnose",()=>OpenDiagnostics(this,new()));
+            Inspect("Bibliothek",()=>OpenLibrary(this,new()));
             Inspect("Update",()=>new UpdateWindow(this).ShowDialog());
             Inspect("Windows",()=>new IsoDownloadWindow(this,true).ShowDialog());
             Inspect("Linux",()=>new IsoDownloadWindow(this,false).ShowDialog());

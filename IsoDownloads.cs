@@ -45,7 +45,7 @@ public static class IsoDownloads
             "Ubuntu"=>host=="releases.ubuntu.com",
             "Debian"=>host=="cdimage.debian.org"||host=="ftp.acc.umu.se"||host.EndsWith(".ftp.acc.umu.se",StringComparison.OrdinalIgnoreCase),
             "Fedora"=>host is "fedoraproject.org" or "download.fedoraproject.org" or "dl.fedoraproject.org",
-            "Mint" or "MintMate" or "MintXfce"=>host is "linuxmint.com" or "www.linuxmint.com" or "pub.linuxmint.io" or "mirrors.kernel.org",
+            "Mint" or "MintMate" or "MintXfce"=>host is "linuxmint.com" or "www.linuxmint.com" or "pub.linuxmint.io" or "mirrors.kernel.org" || (host=="mirrors.edge.kernel.org" && uri.AbsolutePath.StartsWith("/linuxmint/stable/",StringComparison.Ordinal)),
             _=>false
         };
     }
@@ -160,7 +160,7 @@ public static class IsoDownloads
     public static IsoSource MintSource(string html,string provider,string edition)
     {
         string flavor=edition.ToLowerInvariant();
-        var match=Regex.Match(html,@"https://pub\.linuxmint\.io/stable/(?<version>[0-9]+\.[0-9]+)/(?<name>linuxmint-\k<version>-"+Regex.Escape(flavor)+@"-64bit\.iso)");
+        var match=Regex.Match(html,@"https://pub\.linuxmint\.io/stable/(?<version>[0-9]+(?:\.[0-9]+)?)/(?<name>linuxmint-\k<version>-"+Regex.Escape(flavor)+@"-64bit\.iso)");
         if(!match.Success)throw new IOException("Kein eindeutiges stabiles Mint-ISO auf dem offiziell verlinkten Server gefunden.");
         return new(provider,"Linux Mint "+edition+" · Intel/AMD 64 Bit",match.Groups["version"].Value,new Uri(match.Value),match.Groups["name"].Value,null,null);
     }

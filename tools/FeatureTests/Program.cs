@@ -1,4 +1,21 @@
 using Startwerk;
+if(args.Length>1&&args[0]=="--library"){
+    var results=await SmartLibrary.Scan(args[1..],(id,t)=>IsoDownloads.LatestLinux(id,t),Console.WriteLine,default);
+    foreach(var item in results)Console.WriteLine($"{Path.GetFileName(item.Path)} · {item.Provider} {item.Version} · {item.Details}");
+    return;
+}
+if(args.Length==1&&args[0]=="--samples")
+{
+    foreach(string id in new[]{"Debian","Mint","MintMate","MintXfce","Ubuntu","Fedora"}){
+        try{
+            var s=await IsoDownloads.LatestLinux(id);
+            Console.WriteLine(id+" "+s.Version+" "+s.FileName);
+            var choice=await MirrorChoice.Best(s,Console.WriteLine,default);
+            Console.WriteLine("Selected "+choice.Url.Host);
+        }catch(Exception e){Console.WriteLine("FAIL "+id+" "+e.Message);}
+    }
+    return;
+}
 if(args.Length==3&&args[0]=="--mounted")
 {
     var owned=new List<string>();
@@ -34,6 +51,7 @@ if(args.Contains("--pc"))Console.WriteLine(PcProfile.Read().Report());
 var tmp=Directory.CreateTempSubdirectory("Startwerk-Multi-Test-");
 try
 {
+    await ExtraChecks.Run(tmp.FullName,Check,Reject);
     var a=Path.Combine(tmp.FullName,"a.iso");var b=Path.Combine(tmp.FullName,"b.iso");
     var output=Path.Combine(tmp.FullName,"test.img");
     byte[] data=new byte[65536];File.WriteAllBytes(a,data);

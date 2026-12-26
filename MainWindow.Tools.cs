@@ -97,7 +97,7 @@ public partial class MainWindow
         }
         finally { SetBusy(false); }
         await Refresh();
-        Status.Text = result;TaskTitle.Text=result;
+        Status.Text = result;TaskTitle.Text=result;Notify("USB",result);
     }
 
     async void CheckImageHash(object sender, RoutedEventArgs e)

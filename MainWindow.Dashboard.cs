@@ -18,6 +18,7 @@ public partial class MainWindow
     readonly Dictionary<string,object> night=new();
     void SetupDashboard()
     {
+        notices.Load();RefreshBadge();
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);
         Height=Math.Min(Height,SystemParameters.WorkArea.Height);
         foreach(string key in new[]{"BaseBg","Side","Card","Edge","Ink","Muted","Accent","Hover","Hero"})
@@ -103,18 +104,23 @@ public partial class MainWindow
             return f.Exists&&stamp==(f.Length,f.LastWriteTimeUtc);
         }catch(IOException){return false;}
     }
-    void LoadLibrary()
+    IEnumerable<string> LibraryPaths(bool all=false)
     {
-        Library.Children.Clear();
+
         var paths=new List<string>();
         if(selectedImage!=null)paths.Add(selectedImage.Path);
         foreach(var dir in new[]{Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
             FilePath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads")})
         {
-            try{paths.AddRange(Directory.EnumerateFiles(dir,"*.iso").Take(100));}
+            try{paths.AddRange(Directory.EnumerateFiles(dir,"*.iso").Take(all?int.MaxValue:100));}
             catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
         }
-        foreach(string path in paths.Distinct(StringComparer.OrdinalIgnoreCase).Where(File.Exists))
+        return paths.Distinct(StringComparer.OrdinalIgnoreCase).Where(File.Exists);
+    }
+    void LoadLibrary()
+    {
+        Library.Children.Clear();
+        foreach(string path in LibraryPaths())
         {
             string name=FilePath.GetFileName(path);
             bool mint=name.Contains("mint",StringComparison.OrdinalIgnoreCase);
@@ -142,7 +148,7 @@ public partial class MainWindow
     }
     void DashboardBusy(bool value)
     {
-        Quick.IsEnabled=Library.IsEnabled=Preferences.IsEnabled=IsoNav.IsEnabled=AiButton.IsEnabled=Health.IsEnabled=!value;
+        DiagnosticNav.IsEnabled=LibraryNav.IsEnabled=Quick.IsEnabled=Library.IsEnabled=Preferences.IsEnabled=IsoNav.IsEnabled=AiButton.IsEnabled=Health.IsEnabled=!value;
         SystemState.Text=value?"Vorgang läuft":"System bereit";
         ReadyDot.Fill=value?Brushes.DeepSkyBlue:Brushes.LimeGreen;
         if(value){

@@ -65,7 +65,7 @@ public partial class MainWindow
         finally
         {
             capacityCancellation=null;CancelCapacityButton.Visibility=Visibility.Collapsed;
-            CancelCapacityButton.Content="Test abbrechen";CancelCapacityButton.IsEnabled=true;SetBusy(false);TaskTitle.Text=Status.Text;
+            CancelCapacityButton.Content="Test abbrechen";CancelCapacityButton.IsEnabled=true;SetBusy(false);TaskTitle.Text=Status.Text;Notify("Werkzeuge",Status.Text);
         }
     }
 

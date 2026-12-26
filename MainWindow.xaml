@@ -21,18 +21,21 @@
  <Border Background="{DynamicResource Side}" BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,1,0" Padding="10,14">
   <DockPanel>
    <StackPanel DockPanel.Dock="Bottom">
+    <Button x:Name="NoticeNav" Style="{StaticResource Nav}" Tag="&#xEA8F;" Content="Meldungen" Click="OpenNotices"/>
     <Button x:Name="PrefsNav" Style="{StaticResource Nav}" Tag="&#xE713;" Content="Einstellungen" Click="SwitchPage"/>
     <TextBlock x:Name="AppVersion" Foreground="{DynamicResource Muted}" FontSize="13" Margin="12,10,0,4"/>
    </StackPanel>
    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
     <Button x:Name="HomeNav" Style="{StaticResource Nav}" Tag="&#xE80F;" Content="Übersicht" Click="SwitchPage"/>
     <Button x:Name="UsbNav" Style="{StaticResource Nav}" Tag="&#xE88E;" Content="USB-Stick erstellen" Click="SwitchPage"/>
+    <Button x:Name="LibraryNav" Style="{StaticResource Nav}" Tag="&#xE8F1;" Content="ISO-Bibliothek" Click="OpenLibrary"/>
     <Button x:Name="IsoNav" Style="{StaticResource Nav}" Tag="&#xE896;" Content="ISO herunterladen" Click="GetIso"/>
     <StackPanel x:Name="FeaturePanel">
      <Button x:Name="MultiNav" Style="{StaticResource Nav}" Tag="&#xE81E;" Content="Multi-Boot" Click="CreateMulti"/>
      <Button x:Name="TestNav" Style="{StaticResource Nav}" Tag="&#xE7F4;" Content="Virtueller Starttest" Click="VirtualTest"/>
      <Button x:Name="CheckNav" Style="{StaticResource Nav}" Tag="&#xE83D;" Content="Stick-Prüfung" Click="SwitchPage"/>
     </StackPanel>
+    <Button x:Name="DiagnosticNav" Style="{StaticResource Nav}" Tag="&#xE9D9;" Content="USB-Diagnose" Click="OpenDiagnostics"/>
     <Button x:Name="AiButton" Style="{StaticResource Nav}" Tag="&#xE8BD;" Content="ChatGPT-Assistent" Click="OpenAssistant"/>
    </StackPanel></ScrollViewer>
   </DockPanel>
@@ -92,7 +95,7 @@
  <Grid Grid.Row="2" Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
  <Border Style="{StaticResource Panel}"><DockPanel>
 
- <TextBlock DockPanel.Dock="Top" Style="{StaticResource Section}" Text="ISO-Bibliothek"/>
+ <DockPanel DockPanel.Dock="Top"><Button DockPanel.Dock="Right" Content="Analysieren" Click="OpenLibrary" Margin="0,0,0,8" Padding="9,4"/><TextBlock Style="{StaticResource Section}" Text="ISO-Bibliothek"/></DockPanel>
  <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Library"/></ScrollViewer>
  </DockPanel></Border>
  <Border Style="{StaticResource Panel}" Grid.Column="2"><DockPanel>
@@ -127,7 +130,7 @@
     <TextBlock x:Name="TargetHint" Foreground="{DynamicResource Muted}" Margin="0,8,0,16" Text="USB-Stick anschließen und das passende Ziel auswählen."/>
     <WrapPanel Margin="0,0,0,16">
      <Button x:Name="RestoreButton" Content="Stick wiederherstellen …" Tag="Restore" Click="ManageStick"/>
-     <Button x:Name="CapacityButton" Content="Stick auf Fehler prüfen …" Tag="Test" Click="ManageStick"/>
+     <Button x:Name="CapacityButton" Content="Kapazitätstest (löscht Daten) …" Tag="Test" Click="ManageStick"/>
     </WrapPanel>
     <StackPanel x:Name="BootOptions" Visibility="Collapsed" Margin="0,0,0,12">
      <TextBlock Text="03   BOOT-VERFAHREN" Foreground="{DynamicResource Accent}" FontWeight="Bold" Margin="0,0,0,8"/>

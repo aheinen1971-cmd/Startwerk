@@ -36,6 +36,7 @@ public partial class MainWindow : Window
             if(!WebsiteMonitor.IsDue())return;
             var report=await WebsiteMonitor.Refresh();
             WebsiteButton.Content=report.ButtonText;WebsiteButton.ToolTip=report.Summary;ShowHealth(report);
+            if(report.Failures>0)Notify("Webseiten",report.Summary);
             AddLog($"Webseitenprüfung abgeschlossen. {report.Summary}. Nächste Prüfung {WebsiteSafety.NextCheck(report).ToLocalTime():HH:mm}.");
             if(report.Results.Any(r=>r.State is "Blocked" or "Unavailable"))await CheckUpdatesOnStartup(true);
         }
@@ -82,7 +83,7 @@ public partial class MainWindow : Window
         {
             var available=await Updates.Check(settings.Repository);settings.LastCheckUtc=DateTime.UtcNow;Updates.SaveSettings(settings);
             if(available==null)return;
-            PrefsNav.Content="Einstellungen •";UpdateButton.Content="Update "+available.Payload.Version;AddLog("Update "+available.Payload.Version+" verfügbar.");
+            Notify("Update","Version "+available.Payload.Version+" verfügbar.");PrefsNav.Content="Einstellungen •";UpdateButton.Content="Update "+available.Payload.Version;AddLog("Update "+available.Payload.Version+" verfügbar.");
             var latestSettings=Updates.LoadSettings();
             if(latestSettings.AutoInstall&&string.Equals(latestSettings.Repository,available.Payload.Repository,StringComparison.OrdinalIgnoreCase))
             {
@@ -100,6 +101,7 @@ public partial class MainWindow : Window
         var window=new IsoDownloadWindow(this,WindowsMode.IsChecked==true);
         if(window.ShowDialog()==true&&window.Result is {} result)
         {
+            Notify("Download","ISO von "+result.Provider+" gespeichert.");
             await SelectImage(result.Path,result);
             AddLog(result.PublisherHashVerified?"Original-ISO heruntergeladen und mit der Anbieter-Prüfsumme bestätigt.":"Original-ISO von Microsoft geladen; keine Anbieter-Vergleichsprüfsumme angegeben.");
         }
@@ -120,7 +122,7 @@ public partial class MainWindow : Window
             try
             {
                 var notice=await Task.Run(()=>Updates.Notice(Updates.Cache,Environment.ProcessPath!,Updates.LoadSettings().Repository));
-                if(notice!=null){AddLog(notice);AppVersion.Text=notice;AppVersion.TextWrapping=TextWrapping.Wrap;}
+                if(notice!=null){Notify("Update",notice);AddLog(notice);AppVersion.Text=notice;AppVersion.TextWrapping=TextWrapping.Wrap;}
             }
             catch(Exception ex){AddLog("Update-Verlauf: "+ex.Message);}
             await CleanupUpdates();websiteTimer.Start();_=CheckWebsites();await CheckUpdatesOnStartup();
@@ -279,14 +281,15 @@ public partial class MainWindow : Window
                 with { ManualHashMatched=string.Equals(digest,selectedManualHash,StringComparison.OrdinalIgnoreCase) };
             lastStickPass.Evidence=evidence;
             SaveStickPass(lastStickPass);
+            Notify("USB",verify?"Stick erstellt und geprüft.":"Stick erstellt, Prüfung abgewählt.");
             StickPassButton.IsEnabled=true;
             Progress.IsIndeterminate=false;Progress.Value=100;SetRing(100);Status.Text=TaskTitle.Text="Abgeschlossen";
             AddLog(verify?"USB-Stick geschrieben und Datenprüfung erfolgreich.":"USB-Stick geschrieben; Datenprüfung abgewählt.");
             AddLog("Stickpass verfügbar. Dort stehen Prüfergebnisse und Möglichkeiten zum Starttest.");
             DialogDesign.Show(this,"Der USB-Stick wurde erfolgreich erstellt. Der Stickpass ist unter Einstellungen verfügbar.","Startwerk");
         }
-        catch(OperationCanceledException) when(stop.IsCancellationRequested){Status.Text="Abgebrochen";AddLog("Abbruch abgeschlossen. Der Stick kann unvollständig sein.");DialogDesign.Show(this,"Der Vorgang wurde abgebrochen. Der Stick kann unvollständig sein.","Startwerk");}
-        catch(Exception ex){Status.Text="Fehlgeschlagen";AddLog("FEHLER: "+ErrorHelp.Describe(ex));DialogDesign.Show(this,ErrorHelp.Describe(ex)+"\n\nNach einem Schreibfehler kann der USB-Stick unvollständig sein.","USB-Vorgang fehlgeschlagen",MessageBoxButton.OK,MessageBoxImage.Error);}
+        catch(OperationCanceledException) when(stop.IsCancellationRequested){Status.Text="Abgebrochen";Notify("USB","Schreibauftrag abgebrochen. Stick möglicherweise unvollständig.");AddLog("Abbruch abgeschlossen. Der Stick kann unvollständig sein.");DialogDesign.Show(this,"Der Vorgang wurde abgebrochen. Der Stick kann unvollständig sein.","Startwerk");}
+        catch(Exception ex){Notify("Fehler","USB-Schreibvorgang fehlgeschlagen.");Status.Text="Fehlgeschlagen";AddLog("FEHLER: "+ErrorHelp.Describe(ex));DialogDesign.Show(this,ErrorHelp.Describe(ex)+"\n\nNach einem Schreibfehler kann der USB-Stick unvollständig sein.","USB-Vorgang fehlgeschlagen",MessageBoxButton.OK,MessageBoxImage.Error);}
         finally{
             capacityCancellation=null;CancelCapacityButton.Visibility=Visibility.Collapsed;
             CancelCapacityButton.Content="Test abbrechen";CancelCapacityButton.IsEnabled=true;
